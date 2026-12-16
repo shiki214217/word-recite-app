@@ -1,0 +1,36 @@
+# 依赖与缓存
+node_modules/
+.cache/
+.pnpm-store/
+
+# 本地工具链与配置
+.toolchain/
+.npmrc
+*.log
+npm-debug.log*
+
+# 构建产物与安装包（APK 建议发布到 GitHub Releases）
+dist/
+*.apk
+*.aab
+*.ap_
+android/build/
+android/app/build/
+android/.gradle/
+
+# 本机 Android 配置与签名文件
+android/local.properties
+*.keystore
+*.jks
+
+# Capacitor 同步生成的文件（android/.gitignore 中已忽略，这里双保险）
+android/app/src/main/assets/public/
+android/app/src/main/assets/capacitor.config.json
+android/app/src/main/assets/capacitor.plugins.json
+android/app/src/main/res/xml/config.xml
+
+# 系统与编辑器文件
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
