@@ -1,5 +1,5 @@
 // 文本 / 表格 / JSON 词表解析（无 DOM 依赖，可单测）
-import { isBackupObject, stripBom } from './store.js';
+import { isBackupObject, isDeckShareObject, stripBom } from './store.js';
 
 export const FIELDS = ['word', 'phonetic', 'meaning', 'example'];
 export const FIELD_LABELS = { word: '单词', phonetic: '音标', meaning: '释义', example: '例句' };
@@ -242,6 +242,23 @@ export function parseJSONImport(text) {
   } catch (e) {
     throw new Error('JSON 格式错误：' + e.message);
   }
+  if (isDeckShareObject(data)) {
+    const records = [];
+    for (const item of data.words) {
+      const rec = mapJSONWordItem(item);
+      if (rec) records.push(rec);
+    }
+    const { words, duplicates, emptySkipped } = dedupeWords(records);
+    return {
+      type: 'words',
+      format: 'deck',
+      sharedDeck: true,
+      name: toText(data.name || data.deckName || data.title || ''),
+      words,
+      duplicates,
+      emptySkipped,
+    };
+  }
   if (isBackupObject(data)) return { type: 'backup', data };
 
   let name = '';
@@ -278,7 +295,8 @@ export function parseImportText(text, opts = {}) {
     if (r.type === 'backup') return { type: 'backup', data: r.data };
     return {
       type: 'words',
-      format: 'json',
+      format: r.format || 'json',
+      sharedDeck: !!r.sharedDeck,
       deckName: r.name,
       words: r.words,
       duplicates: r.duplicates,

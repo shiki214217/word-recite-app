@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { renderDecks, renderLearn, renderSettings, renderWordList } from '../src/views.js';
+import { renderAdd, renderDecks, renderLearn, renderSettings, renderWordList } from '../src/views.js';
 import { addWord, createDeck, createDefaultState } from '../src/store.js';
 import { applyAnswer, newProgress } from '../src/srs.js';
 
@@ -28,7 +28,7 @@ test('词库页：标记为太简单的单词进入「太简单」筛选并在�
   assert.ok(all.includes('easyword') && all.includes('otherword'), '全部单词仍然列出');
   const decks = renderDecks(state, { deckStatus: 'all', deckQuery: '', starOnly: false });
   assert.ok(decks.includes('data-value="easy"'), '词库页有太简单筛选按钮');
-  assert.ok(decks.includes('太简单 1'), '词库概要显示太简单数量');
+  assert.ok(decks.includes('<b>1</b><span>太简单</span>'), '词库概要显示太简单数量');
   assert.ok(!other.id.includes('easy'));
 });
 
@@ -83,4 +83,33 @@ test('设置页：提供浅色、深色、跟随系统主题选项，当前主�
   state.settings.theme = 'dark';
   const dark = renderSettings(state, {});
   assert.ok(/theme-option active[^"]*" type="button" data-action="set-theme" data-theme-value="dark"/.test(dark));
+});
+
+test('词库页：显示分享/导入入口，空词库导出禁用；分享词库预览有提示', () => {
+  const { state, deck } = makeDeckState();
+  const decks = renderDecks(state, { deckStatus: 'all', deckQuery: '', starOnly: false });
+  assert.ok(decks.includes('data-action="open-import"'));
+  assert.ok(decks.includes('data-action="deck-export"'));
+  assert.ok(decks.includes(`data-deck-id="${deck.id}"`));
+  assert.ok(decks.includes('导出词库'));
+  assert.ok(decks.includes('导入词库'));
+
+  const emptyState = createDefaultState();
+  createDeck(emptyState, '空词库');
+  const emptyHtml = renderDecks(emptyState, { deckStatus: 'all', deckQuery: '', starOnly: false });
+  assert.ok(/data-action="deck-export"[^>]*disabled/.test(emptyHtml));
+
+  const addHtml = renderAdd(state, {
+    addTab: 'file',
+    importDeckName: '分享词库',
+    importPreview: {
+      format: 'deck',
+      sharedDeck: true,
+      words: [{ word: 'apple', meaning: '苹果' }],
+      totalRows: 1,
+    },
+  });
+  assert.ok(addHtml.includes('他人分享的词库'));
+  assert.ok(addHtml.includes('不含对方的学习进度'));
+  assert.ok(addHtml.includes('value="分享词库"'));
 });

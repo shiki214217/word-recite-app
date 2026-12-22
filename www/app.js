@@ -2430,6 +2430,8 @@
   var STORAGE_KEY = "wordReciter.v1";
   var BACKUP_APP = "word-reciter";
   var BACKUP_VERSION = 1;
+  var DECK_SHARE_FORMAT = "word-reciter-deck";
+  var DECK_SHARE_VERSION = 1;
   var idCounter = 0;
   function uid(prefix = "id") {
     idCounter += 1;
@@ -2620,6 +2622,32 @@
     }
     state2.settings.activeDeckId = deck.id;
     return { deck, added, skipped };
+  }
+  function buildDeckExport(state2, deckId, now = Date.now()) {
+    const deck = state2.decks.find((d) => d.id === deckId);
+    if (!deck) throw new Error("词库不存在");
+    const words = state2.words.filter((w) => w.deckId === deckId).map((w) => ({
+      word: String(w.word || "").trim(),
+      phonetic: String(w.phonetic || "").trim(),
+      meaning: String(w.meaning || "").trim(),
+      example: String(w.example || "").trim(),
+      forms: String(w.forms || "").trim(),
+      synonyms: String(w.synonyms || "").trim()
+    })).filter((w) => w.word);
+    return {
+      format: DECK_SHARE_FORMAT,
+      version: DECK_SHARE_VERSION,
+      name: deck.name,
+      exportedAt: new Date(now).toISOString(),
+      wordCount: words.length,
+      words
+    };
+  }
+  function exportDeckText(state2, deckId, now = Date.now()) {
+    return JSON.stringify(buildDeckExport(state2, deckId, now), null, 2);
+  }
+  function isDeckShareObject(obj) {
+    return !!(obj && typeof obj === "object" && obj.format === DECK_SHARE_FORMAT && Array.isArray(obj.words));
   }
   function normalizeProgress(p) {
     const base = newProgress();
@@ -3040,6 +3068,23 @@
     } catch (e) {
       throw new Error("JSON 格式错误：" + e.message);
     }
+    if (isDeckShareObject(data)) {
+      const records2 = [];
+      for (const item of data.words) {
+        const rec = mapJSONWordItem(item);
+        if (rec) records2.push(rec);
+      }
+      const { words: words2, duplicates: duplicates2, emptySkipped: emptySkipped2 } = dedupeWords(records2);
+      return {
+        type: "words",
+        format: "deck",
+        sharedDeck: true,
+        name: toText(data.name || data.deckName || data.title || ""),
+        words: words2,
+        duplicates: duplicates2,
+        emptySkipped: emptySkipped2
+      };
+    }
     if (isBackupObject(data)) return { type: "backup", data };
     let name = "";
     let list = null;
@@ -3071,7 +3116,8 @@
       if (r.type === "backup") return { type: "backup", data: r.data };
       return {
         type: "words",
-        format: "json",
+        format: r.format || "json",
+        sharedDeck: !!r.sharedDeck,
         deckName: r.name,
         words: r.words,
         duplicates: r.duplicates,
@@ -3355,6 +3401,32 @@
   // src/native.js
   init_dist();
   var NOTIFICATION_ID = 9001;
+  var REMINDER_CHANNEL_ID = "study-reminder";
+  var REMINDER_BASE_ID = 9100;
+  var REMINDER_WINDOW_DAYS = 60;
+  function parseReminderTime(value) {
+    const m = /^(\d{1,2}):(\d{2})$/.exec(value || "20:00");
+    return {
+      hour: m ? Math.min(23, Math.max(0, parseInt(m[1], 10))) : 20,
+      minute: m ? Math.min(59, Math.max(0, parseInt(m[2], 10))) : 0
+    };
+  }
+  function buildReminderTimes(hour, minute, days = REMINDER_WINDOW_DAYS, now = Date.now()) {
+    const first = new Date(now);
+    first.setHours(hour, minute, 0, 0);
+    if (first.getTime() <= now + 1e3) first.setDate(first.getDate() + 1);
+    const out = [];
+    for (let i = 0; i < days; i++) {
+      out.push(new Date(first.getTime()));
+      first.setDate(first.getDate() + 1);
+    }
+    return out;
+  }
+  function reminderCancelList() {
+    const list = [{ id: NOTIFICATION_ID }];
+    for (let i = 0; i < REMINDER_WINDOW_DAYS; i++) list.push({ id: REMINDER_BASE_ID + i });
+    return list;
+  }
   function isNative() {
     try {
       return Capacitor.isNativePlatform();
@@ -3410,45 +3482,76 @@
       return "error";
     }
   }
-  async function syncDailyReminder(settings) {
+  async function syncDailyReminder(settings, options = {}) {
     if (!isNative()) return { ok: false, message: "浏览器中仅保存设置，不发送系统通知" };
+    const promptExact = !!options.promptExact;
     try {
       const { LocalNotifications: LocalNotifications2 } = await Promise.resolve().then(() => (init_esm3(), esm_exports3));
       try {
-        await LocalNotifications2.cancel({ notifications: [{ id: NOTIFICATION_ID }] });
+        await LocalNotifications2.cancel({ notifications: reminderCancelList() });
       } catch {
       }
       if (!settings.reminderOn) return { ok: true, message: "已关闭每日提醒" };
-      const m = /^(\d{1,2}):(\d{2})$/.exec(settings.reminderTime || "20:00");
-      const hour = m ? Math.min(23, Math.max(0, parseInt(m[1], 10))) : 20;
-      const minute = m ? Math.min(59, Math.max(0, parseInt(m[2], 10))) : 0;
+      const { hour, minute } = parseReminderTime(settings.reminderTime);
       const perm = await requestNotificationPermission();
       if (perm !== "granted") {
         return { ok: false, message: "未获得通知权限，请在系统设置中允许“背单词”发送通知" };
       }
-      const res = await LocalNotifications2.schedule({
-        notifications: [
-          {
-            id: NOTIFICATION_ID,
-            title: "背单词",
-            body: "今天的单词还在等你，打开 App 学几个吧 📖",
-            schedule: {
-              on: { hour, minute },
-              allowWhileIdle: true
-            }
-          }
-        ]
-      });
-      if (res && res.warning) {
-        return { ok: true, message: `已设置每日 ${String(hour).padStart(2, "0")}:${String(minute).padStart(2, "0")} 提醒（${res.warning.message || "可能略有延迟"}）` };
+      try {
+        await LocalNotifications2.createChannel({
+          id: REMINDER_CHANNEL_ID,
+          name: "每日学习提醒",
+          description: "每天定时提醒你回来背单词",
+          importance: 4,
+          visibility: 1,
+          vibration: true,
+          lights: true
+        });
+      } catch (e) {
+        console.warn("创建提醒渠道失败，将使用默认渠道", e);
       }
-      return { ok: true, message: `已设置每日 ${String(hour).padStart(2, "0")}:${String(minute).padStart(2, "0")} 提醒` };
+      let exact = false;
+      try {
+        const st = await LocalNotifications2.checkExactNotificationSetting();
+        exact = st?.exact_alarm === "granted";
+      } catch {
+        exact = true;
+      }
+      if (!exact && promptExact && typeof LocalNotifications2.changeExactNotificationSetting === "function") {
+        try {
+          const st = await LocalNotifications2.changeExactNotificationSetting();
+          exact = st?.exact_alarm === "granted";
+        } catch (e) {
+          console.warn("请求精确闹钟权限失败", e);
+        }
+      }
+      const times = buildReminderTimes(hour, minute, REMINDER_WINDOW_DAYS, Date.now());
+      const notifications = times.map((date, idx) => ({
+        id: REMINDER_BASE_ID + idx,
+        title: "背单词",
+        body: "今天的单词还在等你，打开 App 学几个吧 📖",
+        channelId: REMINDER_CHANNEL_ID,
+        autoCancel: true,
+        isExactNotification: exact,
+        schedule: { at: date.toISOString(), allowWhileIdle: true }
+      }));
+      const res = await LocalNotifications2.schedule({
+        notifications
+      });
+      const label = `${String(hour).padStart(2, "0")}:${String(minute).padStart(2, "0")}`;
+      let suffix = "";
+      if (!exact) suffix = "（系统未允许精确闹钟，可能延迟几分钟；可在系统设置中允许“闹钟和提醒”）";
+      if (res && res.warning) suffix += `（${res.warning.message || "可能略有延迟"}）`;
+      return { ok: true, message: `已设置每日 ${label} 提醒${suffix}`, exact, count: times.length };
     } catch (e) {
       console.warn("设置提醒失败", e);
       return { ok: false, message: "设置提醒失败：" + (e?.message || e) };
     }
   }
-  async function exportBackupFile(jsonText, fileName) {
+  async function exportBackupFile(jsonText, fileName, options = {}) {
+    const title = options.title || "背单词备份";
+    const text = options.text || "背单词数据备份（可在设置中恢复）";
+    const dialogTitle = options.dialogTitle || "导出备份";
     if (isNative()) {
       try {
         const { Filesystem: Filesystem2, Directory: Directory2, Encoding: Encoding2 } = await Promise.resolve().then(() => (init_esm4(), esm_exports4));
@@ -3461,10 +3564,10 @@
         });
         const uriRes = await Filesystem2.getUri({ directory: Directory2.Cache, path: fileName });
         await Share2.share({
-          title: "背单词备份",
-          text: "背单词数据备份（可在设置中恢复）",
+          title,
+          text,
           url: uriRes.uri,
-          dialogTitle: "导出备份"
+          dialogTitle
         });
         return { ok: true };
       } catch (e) {
@@ -3894,7 +3997,8 @@
       <p>新建一个空词库，或者导入一份词表。</p>
       <div class="state-actions col">
         <button class="btn-primary" data-action="deck-new">新建词库</button>
-        <button class="btn-soft" data-action="open-add">导入词库</button>
+        <button class="btn-soft" data-action="open-import">导入他人词库</button>
+        <button class="btn-ghost" data-action="open-add">手动添加单词</button>
       </div>
     </div>`;
     }
@@ -3919,16 +4023,23 @@
   <div class="decks-page">
     <div class="deck-chips">${chips}<button class="deck-chip add-chip" data-action="deck-new">＋ 新建</button></div>
     <div class="deck-toolbar">
-      <div class="deck-title-row">
-        <div>
-          <div class="deck-name">${escapeHtml(deck.name)}</div>
-          <div class="deck-meta">共 ${counts.total} 词 · 已学 ${learned} · 学习中 ${counts.learning} · 已掌握 ${counts.mastered} · 太简单 ${counts.easy}</div>
-        </div>
-        <div class="deck-actions">
-          <button class="text-btn add-link" data-action="open-add">＋ 添加 / 导入</button>
-          <button class="text-btn" data-action="deck-rename" data-deck-id="${deck.id}">重命名</button>
-          <button class="text-btn danger" data-action="deck-delete" data-deck-id="${deck.id}">删除</button>
-        </div>
+      <div class="deck-heading">
+        <div class="deck-name">${escapeHtml(deck.name)}</div>
+        <div class="deck-meta">共 ${counts.total} 词 · 已学 ${learned}</div>
+      </div>
+      <div class="deck-stats">
+        <div class="deck-stat"><b>${counts.total}</b><span>总词数</span></div>
+        <div class="deck-stat"><b>${learned}</b><span>已学</span></div>
+        <div class="deck-stat"><b>${counts.learning}</b><span>学习中</span></div>
+        <div class="deck-stat"><b>${counts.mastered}</b><span>已掌握</span></div>
+        <div class="deck-stat"><b>${counts.easy}</b><span>太简单</span></div>
+      </div>
+      <div class="deck-actions">
+        <button class="deck-action primary" data-action="open-add">＋ 添加</button>
+        <button class="deck-action" data-action="open-import">导入词库</button>
+        <button class="deck-action" data-action="deck-export" data-deck-id="${deck.id}" ${counts.total ? "" : "disabled"}>导出词库</button>
+        <button class="deck-action" data-action="deck-rename" data-deck-id="${deck.id}">重命名</button>
+        <button class="deck-action danger" data-action="deck-delete" data-deck-id="${deck.id}">删除</button>
       </div>
       <div class="search-box">
         ${icon("search")}
@@ -3967,6 +4078,7 @@
       return `<label class="mapping-item"><span>${FIELD_LABELS[f2]}</span><select data-change="mapping" data-field="${f2}">${opts.join("")}</select></label>`;
     }).join("")}</div>` : "";
     const rows8 = words.slice(0, 8);
+    const isShared = !!p.sharedDeck || p.format === "deck";
     const previewTable = rows8.length ? `<div class="table-wrap"><table class="preview-table">
         <thead><tr><th>单词</th><th>音标</th><th>释义</th><th>例句</th></tr></thead>
         <tbody>${rows8.map(
@@ -3976,7 +4088,8 @@
     const summary = `共 ${p.totalRows != null ? p.totalRows : words.length + (p.duplicates || 0) + (p.emptySkipped || 0)} 行，去重后 <b>${words.length}</b> 条${p.duplicates ? `，重复 ${p.duplicates} 条` : ""}${p.emptySkipped ? `，跳过空行 ${p.emptySkipped}` : ""}`;
     return `
   <div class="preview-card">
-    <div class="preview-title">导入预览</div>
+    <div class="preview-title">${isShared ? "🎁 他人分享的词库" : "导入预览"}</div>
+    ${isShared ? '<p class="preview-note">将作为新词库导入，只包含词库内容（不含对方的学习进度）；你现有的词库和学习进度不受影响。</p>' : ""}
     <label class="field-label">新词库名称</label>
     <input id="import-deck-name" class="text-input" type="text" maxlength="40" value="${escapeHtml(ui2.importDeckName || "")}" placeholder="给新词库起个名字">
     ${mappingHtml}
@@ -4050,7 +4163,7 @@ ability	/əˈbɪləti/	n. 能力；才能
         <div class="file-emoji">📄</div>
         <div>
           <div class="file-title">选择 CSV / TSV / TXT / JSON 文件</div>
-          <div class="tiny">UTF-8 编码。JSON 支持单词数组、{ name, words } 或完整备份文件。</div>
+          <div class="tiny">UTF-8 编码。JSON 支持单词数组、{ name, words }、他人分享的词库文件或完整备份文件。</div>
         </div>
         <label class="btn-soft file-btn">选择文件<input type="file" id="import-file" accept=".csv,.tsv,.txt,.json,application/json,text/plain" hidden></label>
       </div>
@@ -4151,7 +4264,10 @@ ability	/əˈbɪləti/	n. 能力；才能
         <input id="set-reminder-time" class="time-input" type="time" data-setting="reminderTime" value="${escapeHtml(s2.reminderTime)}" ${s2.reminderOn ? "" : "disabled"}>
       </div>
       <div id="reminder-status" class="tiny reminder-status">${escapeHtml(ui2.reminderStatus || "")}</div>
-      <p class="tiny">本地通知，不依赖服务器；Android 13+ 首次开启会请求通知权限。</p>
+      <div class="btn-row">
+        <button class="btn-soft" data-action="fix-reminder">检查 / 修复提醒</button>
+      </div>
+      <p class="tiny">本地通知，不依赖服务器；Android 13+ 首次开启会请求通知权限。若提醒经常不准时：请在系统设置中允许本应用通知、允许“闹钟和提醒”（精确闹钟），并关闭本应用的电池优化 / 省电限制，允许后台运行与自启动。</p>
     </div>
 
     <div class="setting-card">
@@ -4176,7 +4292,7 @@ ability	/əˈbɪləti/	n. 能力；才能
 
     <div class="setting-card about">
       <h3>关于</h3>
-      <p class="tiny">背单词 v1.8.5 · 单机离线可用 · 数据仅保存在本机</p>
+      <p class="tiny">背单词 v2.0.1 · 单机离线可用 · 数据仅保存在本机</p>
       <p class="tiny">离线词表来自 ECDICT（MIT 许可）；例句来自有道词典公开接口并在构建期打包；在线查词兜底来自 dictionaryapi.dev。</p>
     </div>
   </div>`;
@@ -4326,6 +4442,11 @@ ability	/əˈbɪləti/	n. 能力；才能
   var state = null;
   var systemThemeMedia = null;
   var appliedTheme = null;
+  var lastViewHtml = "";
+  var lastTabbarHtml = "";
+  var lastModalHtml = null;
+  var wordListFrame = 0;
+  var searchFrame = 0;
   function appNow() {
     const shift = state && state.settings && Number.isFinite(state.settings.shiftDays) ? state.settings.shiftDays : 0;
     return Date.now() + shift * DAY_MS;
@@ -4346,6 +4467,7 @@ ability	/əˈbɪləti/	n. 能力；才能
     modal: null,
     searchQuery: "",
     reminderStatus: "",
+    lastReminderSyncAt: 0,
     currentQid: null,
     flipped: false,
     reveal: null,
@@ -4383,6 +4505,7 @@ ability	/əˈbɪləti/	n. 能力；才能
     render();
     setInterval(tick, 1e3);
     document.addEventListener("visibilitychange", onVisibility);
+    void initReminders({ silent: true });
   }
   function applyTheme() {
     if (!state) return;
@@ -4410,7 +4533,8 @@ ability	/əˈbɪləti/	n. 能力；才能
     }
     return item;
   }
-  function render() {
+  function render(force = false) {
+    if (force) lastViewHtml = "";
     applyTheme();
     const now = appNow();
     if (ui.screen !== "learn") ui.reveal = null;
@@ -4450,20 +4574,31 @@ ability	/əˈbɪləti/	n. 能力；才能
     else if (ui.screen === "add") html = renderAdd(state, ui);
     else if (ui.screen === "stats") html = renderStats(state, ui, { now });
     else if (ui.screen === "settings") html = renderSettings(state, ui);
-    view.innerHTML = html;
+    if (html !== lastViewHtml) {
+      view.innerHTML = html;
+      lastViewHtml = html;
+    }
     if (ui.lastScreen !== ui.screen) {
       view.scrollTop = 0;
       window.scrollTo(0, 0);
       ui.lastScreen = ui.screen;
     }
     const tabbar = document.getElementById("tabbar");
-    tabbar.innerHTML = renderTabbar(ui);
+    const tabHtml = renderTabbar(ui);
+    if (tabHtml !== lastTabbarHtml) {
+      tabbar.innerHTML = tabHtml;
+      lastTabbarHtml = tabHtml;
+    }
     tabbar.style.display = ui.screen === "add" ? "none" : "";
     renderModal2();
   }
   function renderModal2() {
     const root = document.getElementById("modal-root");
-    root.innerHTML = renderModal(state, ui);
+    const html = renderModal(state, ui);
+    if (html !== lastModalHtml) {
+      root.innerHTML = html;
+      lastModalHtml = html;
+    }
     if (ui.modal) {
       document.body.classList.add("modal-open");
     } else {
@@ -4537,6 +4672,9 @@ ability	/əˈbɪləti/	n. 能力；才能
       saveState(state);
       if (ui.screen === "learn") render();
     }
+    if (state.settings.reminderOn && isNative() && Date.now() - (ui.lastReminderSyncAt || 0) > 6 * 3600 * 1e3) {
+      void initReminders({ silent: true });
+    }
   }
   function defaultImportDeckName() {
     const d = /* @__PURE__ */ new Date();
@@ -4545,6 +4683,21 @@ ability	/əˈbɪləti/	n. 能力；才能
   function updateWordListDom() {
     const el = document.getElementById("word-list");
     if (el) el.innerHTML = renderWordList(state, ui);
+  }
+  function scheduleWordListUpdate() {
+    if (wordListFrame) return;
+    wordListFrame = requestAnimationFrame(() => {
+      wordListFrame = 0;
+      updateWordListDom();
+    });
+  }
+  function scheduleSearchResultsUpdate() {
+    if (searchFrame) return;
+    searchFrame = requestAnimationFrame(() => {
+      searchFrame = 0;
+      const resEl = document.getElementById("search-results");
+      if (resEl) resEl.innerHTML = renderSearchResults(state, ui);
+    });
   }
   function updateLookupStatusDom() {
     const el = document.getElementById("lookup-status");
@@ -4803,7 +4956,7 @@ ability	/əˈbɪləti/	n. 能力；才能
       const n = raw === "" ? 0 : Number(raw);
       if (!Number.isFinite(n) || n < 0 || Math.floor(n) !== n) {
         showToast("请输入 0 或正整数");
-        render();
+        render(true);
         return;
       }
       state.settings[key] = n;
@@ -4822,7 +4975,7 @@ ability	/əˈbɪləti/	n. 能力；才能
       const n = raw === "" ? NaN : Number(raw);
       if (!Number.isFinite(n) || !Number.isInteger(n) || n < 1 || n > 100) {
         showToast("每组单词数请输入 1–100 的整数");
-        render();
+        render(true);
         return;
       }
       state.settings.groupSize = n;
@@ -4838,29 +4991,34 @@ ability	/əˈbɪləti/	n. 能力；才能
       state.settings.reminderOn = !!el.checked;
       saveState(state);
       render();
-      const res = await syncDailyReminder(state.settings);
+      const res = await syncDailyReminder(state.settings, { promptExact: true });
+      ui.lastReminderSyncAt = Date.now();
       ui.reminderStatus = res.message;
       updateReminderStatusDom();
-      if (!res.ok) showToast(res.message, 3e3);
+      if (!res.ok) showToast(res.message, 3400);
+      else if (res.exact === false) showToast(res.message, 4200);
     } else if (key === "reminderTime") {
       if (!/^\d{2}:\d{2}$/.test(el.value || "")) {
-        render();
+        render(true);
         return;
       }
       state.settings.reminderTime = el.value;
       saveState(state);
-      const res = await syncDailyReminder(state.settings);
+      const res = await syncDailyReminder(state.settings, { promptExact: true });
+      ui.lastReminderSyncAt = Date.now();
       ui.reminderStatus = res.message;
       updateReminderStatusDom();
-      if (!res.ok) showToast(res.message, 3e3);
+      if (!res.ok) showToast(res.message, 3400);
+      else if (res.exact === false) showToast(res.message, 4200);
     }
   }
-  async function initReminders() {
+  async function initReminders(options = {}) {
     if (!state.settings.reminderOn) return;
-    const res = await syncDailyReminder(state.settings);
+    const res = await syncDailyReminder(state.settings, { promptExact: !!options.promptExact });
+    ui.lastReminderSyncAt = Date.now();
     ui.reminderStatus = res.message;
     updateReminderStatusDom();
-    if (!res.ok && isNative()) showToast(res.message, 3200);
+    if (!res.ok && isNative() && options.silent === false) showToast(res.message, 3200);
   }
   function switchDeck(deckId) {
     if (!state.decks.some((d) => d.id === deckId)) return;
@@ -5090,6 +5248,7 @@ ability	/əˈbɪləti/	n. 能力；才能
         ui.importPreview = {
           source: "paste",
           format: res.format,
+          sharedDeck: !!res.sharedDeck,
           parsed: res.parsed,
           words: res.words,
           duplicates: res.duplicates,
@@ -5097,7 +5256,7 @@ ability	/əˈbɪləti/	n. 能力；才能
           totalRows: res.totalRows,
           backup: false
         };
-        if (!ui.importDeckName) ui.importDeckName = defaultImportDeckName();
+        if (!ui.importDeckName) ui.importDeckName = res.deckName || defaultImportDeckName();
       }
       render();
     } catch (e) {
@@ -5121,15 +5280,16 @@ ability	/əˈbɪləti/	n. 能力；才能
         const totalRows = res.totalRows != null ? res.totalRows : res.words.length + (res.duplicates || 0) + (res.emptySkipped || 0);
         ui.importPreview = {
           source: "file",
-          format: "json",
-          parsed: void 0,
+          format: res.format || "json",
+          sharedDeck: !!res.sharedDeck,
+          parsed: res.parsed,
           words: res.words,
           duplicates: res.duplicates,
           emptySkipped: res.emptySkipped,
           totalRows,
           backup: false
         };
-        ui.importDeckName = res.name || baseName || defaultImportDeckName();
+        ui.importDeckName = res.name || res.deckName || baseName || defaultImportDeckName();
         ui.importFileName = file.name;
       }
       render();
@@ -5244,6 +5404,34 @@ ability	/əˈbɪləti/	n. 能力；才能
     if (res.ok) showToast("备份已导出");
     else showToast(res.message || "导出失败", 3e3);
   }
+  async function handleExportDeck(deckId) {
+    const deck = state.decks.find((d) => d.id === deckId);
+    if (!deck) {
+      showToast("词库不存在");
+      return;
+    }
+    const count = state.words.filter((w) => w.deckId === deck.id).length;
+    if (!count) {
+      showToast("词库是空的，没有可导出的单词");
+      return;
+    }
+    let text;
+    try {
+      text = exportDeckText(state, deck.id, appNow());
+    } catch (e) {
+      showToast(e.message || "导出失败", 3e3);
+      return;
+    }
+    const safe = String(deck.name || "词库").replace(/[\\/:*?"<>|\s]+/g, "-").replace(/-+/g, "-").replace(/^-+|-+$/g, "").slice(0, 40) || "deck";
+    const fileName = `wordapp-deck-${safe}.json`;
+    const res = await exportBackupFile(text, fileName, {
+      title: `词库：${deck.name}`,
+      text: `背单词词库「${deck.name}」（${count} 词）`,
+      dialogTitle: "分享 / 导出词库"
+    });
+    if (res.ok) showToast("词库已导出，可发给朋友导入");
+    else showToast(res.message || "导出失败", 3e3);
+  }
   function handleAction(actionEl, e) {
     const action = actionEl.dataset.action;
     const now = appNow();
@@ -5296,6 +5484,19 @@ ability	/əˈbɪləti/	n. 能力；才能
         ui.modal = null;
         ui.currentQid = null;
         render();
+        break;
+      case "open-import":
+        ui.screen = "add";
+        ui.addTab = "file";
+        ui.modal = null;
+        ui.currentQid = null;
+        ui.importPreview = null;
+        ui.importDeckName = "";
+        ui.importFileName = "";
+        render();
+        break;
+      case "deck-export":
+        handleExportDeck(actionEl.dataset.deckId || state.settings.activeDeckId);
         break;
       case "answer":
         handleAnswer(actionEl.dataset.value, actionEl.dataset.qid);
@@ -5454,6 +5655,19 @@ ability	/əˈbɪləti/	n. 能力；才能
       case "export-backup":
         handleExportBackup();
         break;
+      case "fix-reminder": {
+        if (!state.settings.reminderOn) {
+          showToast("请先开启每日提醒");
+          break;
+        }
+        syncDailyReminder(state.settings, { promptExact: true }).then((res) => {
+          ui.lastReminderSyncAt = Date.now();
+          ui.reminderStatus = res.message;
+          updateReminderStatusDom();
+          showToast(res.message, res.ok && res.exact !== false ? 2400 : 4200);
+        });
+        break;
+      }
       case "restore-backup":
         document.getElementById("restore-file")?.click();
         break;
@@ -5611,11 +5825,10 @@ ability	/əˈbɪləti/	n. 能力；才能
     if (el.id === "deck-search") {
       ui.deckQuery = el.value;
       ui.deckLimit = 60;
-      updateWordListDom();
+      scheduleWordListUpdate();
     } else if (el.id === "search-input") {
       ui.searchQuery = el.value;
-      const resEl = document.getElementById("search-results");
-      if (resEl) resEl.innerHTML = renderSearchResults(state, ui);
+      scheduleSearchResultsUpdate();
     } else if (el.id === "manual-word") {
       ui.manualDraft.word = el.value;
       ui.manualLookup = { status: "", word: "", source: "" };

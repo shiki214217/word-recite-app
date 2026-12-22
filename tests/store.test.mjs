@@ -2,15 +2,20 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   BACKUP_APP,
+  DECK_SHARE_FORMAT,
+  DECK_SHARE_VERSION,
   addWord,
   buildBackup,
+  buildDeckExport,
   createDeck,
   createDefaultState,
   deleteDeck,
   deleteWord,
   exportBackupText,
+  exportDeckText,
   findWordByText,
   importDeck,
+  isDeckShareObject,
   normalizeState,
   restoreFromBackup,
   seedSampleDeck,
@@ -105,6 +110,48 @@ test('导入词库：大小写不敏感去重、缺失字段跳过、设为激�
   assert.equal(res.deck.name, '新词库');
   assert.equal(state.settings.activeDeckId, res.deck.id);
   assert.equal(state.words.filter((w) => w.deckId === res.deck.id).length, 2);
+});
+
+test('导出词库：只含词条内容，不含本地进度/ID/星标，缺词库抛错', () => {
+  const state = createDefaultState();
+  const d1 = createDeck(state, '我的词库');
+  const d2 = createDeck(state, '其他词库');
+  const a = addWord(state, d1.id, {
+    word: 'abandon',
+    phonetic: '/x/',
+    meaning: '放弃',
+    example: 'example',
+    forms: 'abandoned',
+    synonyms: 'give up',
+  });
+  addWord(state, d1.id, { word: 'ability', meaning: '能力' });
+  addWord(state, d2.id, { word: 'other', meaning: '其他' });
+  state.progress[a.word.id] = { due: 1 };
+  state.words.find((w) => w.id === a.word.id).starred = true;
+
+  const obj = buildDeckExport(state, d1.id, 1234567890000);
+  assert.equal(obj.format, DECK_SHARE_FORMAT);
+  assert.equal(obj.version, DECK_SHARE_VERSION);
+  assert.equal(obj.name, '我的词库');
+  assert.equal(obj.wordCount, 2);
+  assert.equal(obj.exportedAt, new Date(1234567890000).toISOString());
+  assert.equal(obj.words.length, 2);
+  assert.deepEqual(Object.keys(obj.words[0]).sort(), [
+    'example',
+    'forms',
+    'meaning',
+    'phonetic',
+    'synonyms',
+    'word',
+  ]);
+  assert.equal(obj.words[0].meaning, '放弃');
+  assert.equal(obj.words.some((w) => w.word === 'other'), false);
+  assert.equal(JSON.stringify(obj).includes('deckId'), false);
+  assert.equal(JSON.stringify(obj).includes('progress'), false);
+  assert.equal(isDeckShareObject(obj), true);
+  assert.equal(isDeckShareObject({ name: 'x', words: [] }), false);
+  assert.ok(exportDeckText(state, d1.id).includes('"wordCount": 2'));
+  assert.throws(() => buildDeckExport(state, 'missing'), /词库不存在/);
 });
 
 test('备份：导出 → 解析 → 恢复，词库/进度/设置一致且今日队列重建', () => {

@@ -5,6 +5,8 @@ import { freshToday, makeItem } from './queue.js';
 export const STORAGE_KEY = 'wordReciter.v1';
 export const BACKUP_APP = 'word-reciter';
 export const BACKUP_VERSION = 1;
+export const DECK_SHARE_FORMAT = 'word-reciter-deck';
+export const DECK_SHARE_VERSION = 1;
 
 let idCounter = 0;
 export function uid(prefix = 'id') {
@@ -219,6 +221,42 @@ export function importDeck(state, name, words) {
   }
   state.settings.activeDeckId = deck.id;
   return { deck, added, skipped };
+}
+
+/**
+ * 导出单个词库为可分享对象：只包含词库名与词条内容（不含本地 id、学习进度与星标）。
+ * 接收方导入时会新建词库，不会影响双方已有的学习进度。
+ */
+export function buildDeckExport(state, deckId, now = Date.now()) {
+  const deck = state.decks.find((d) => d.id === deckId);
+  if (!deck) throw new Error('词库不存在');
+  const words = state.words
+    .filter((w) => w.deckId === deckId)
+    .map((w) => ({
+      word: String(w.word || '').trim(),
+      phonetic: String(w.phonetic || '').trim(),
+      meaning: String(w.meaning || '').trim(),
+      example: String(w.example || '').trim(),
+      forms: String(w.forms || '').trim(),
+      synonyms: String(w.synonyms || '').trim(),
+    }))
+    .filter((w) => w.word);
+  return {
+    format: DECK_SHARE_FORMAT,
+    version: DECK_SHARE_VERSION,
+    name: deck.name,
+    exportedAt: new Date(now).toISOString(),
+    wordCount: words.length,
+    words,
+  };
+}
+
+export function exportDeckText(state, deckId, now = Date.now()) {
+  return JSON.stringify(buildDeckExport(state, deckId, now), null, 2);
+}
+
+export function isDeckShareObject(obj) {
+  return !!(obj && typeof obj === 'object' && obj.format === DECK_SHARE_FORMAT && Array.isArray(obj.words));
 }
 
 export function normalizeProgress(p) {

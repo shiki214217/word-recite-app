@@ -123,6 +123,36 @@ test('parseImportText 自动识别备份 JSON；空内容抛错', () => {
   assert.throws(() => parseImportText('   '), /内容为空/);
 });
 
+test('JSON：他人分享的词库识别为词库导入（不是完整备份），保留词条字段并去重', () => {
+  const text = JSON.stringify({
+    format: 'word-reciter-deck',
+    version: 1,
+    name: '分享词库',
+    exportedAt: '2026-12-18T00:00:00.000Z',
+    wordCount: 3,
+    words: [
+      { word: 'abandon', meaning: '放弃', synonyms: 'give up', forms: 'abandoned' },
+      { word: 'ABANDON', meaning: '抛弃' },
+      { word: 'ability', meaning: '能力' },
+    ],
+  });
+  const res = parseJSONImport(text);
+  assert.equal(res.type, 'words');
+  assert.equal(res.format, 'deck');
+  assert.equal(res.sharedDeck, true);
+  assert.equal(res.name, '分享词库');
+  assert.equal(res.words.length, 2);
+  assert.equal(res.duplicates, 1);
+  assert.equal(res.words[0].synonyms, 'give up');
+  assert.equal(res.words[0].forms, 'abandoned');
+  const full = parseImportText(text);
+  assert.equal(full.type, 'words');
+  assert.equal(full.format, 'deck');
+  assert.equal(full.sharedDeck, true);
+  assert.equal(full.deckName, '分享词库');
+  assert.equal(full.words.length, 2);
+});
+
 test('dedupeWords 跳过空词并合并字段', () => {
   const res = dedupeWords([
     { word: '', meaning: '空' },

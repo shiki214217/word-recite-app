@@ -391,7 +391,8 @@ export function renderDecks(state, ui) {
       <p>新建一个空词库，或者导入一份词表。</p>
       <div class="state-actions col">
         <button class="btn-primary" data-action="deck-new">新建词库</button>
-        <button class="btn-soft" data-action="open-add">导入词库</button>
+        <button class="btn-soft" data-action="open-import">导入他人词库</button>
+        <button class="btn-ghost" data-action="open-add">手动添加单词</button>
       </div>
     </div>`;
   }
@@ -421,16 +422,23 @@ export function renderDecks(state, ui) {
   <div class="decks-page">
     <div class="deck-chips">${chips}<button class="deck-chip add-chip" data-action="deck-new">＋ 新建</button></div>
     <div class="deck-toolbar">
-      <div class="deck-title-row">
-        <div>
-          <div class="deck-name">${escapeHtml(deck.name)}</div>
-          <div class="deck-meta">共 ${counts.total} 词 · 已学 ${learned} · 学习中 ${counts.learning} · 已掌握 ${counts.mastered} · 太简单 ${counts.easy}</div>
-        </div>
-        <div class="deck-actions">
-          <button class="text-btn add-link" data-action="open-add">＋ 添加 / 导入</button>
-          <button class="text-btn" data-action="deck-rename" data-deck-id="${deck.id}">重命名</button>
-          <button class="text-btn danger" data-action="deck-delete" data-deck-id="${deck.id}">删除</button>
-        </div>
+      <div class="deck-heading">
+        <div class="deck-name">${escapeHtml(deck.name)}</div>
+        <div class="deck-meta">共 ${counts.total} 词 · 已学 ${learned}</div>
+      </div>
+      <div class="deck-stats">
+        <div class="deck-stat"><b>${counts.total}</b><span>总词数</span></div>
+        <div class="deck-stat"><b>${learned}</b><span>已学</span></div>
+        <div class="deck-stat"><b>${counts.learning}</b><span>学习中</span></div>
+        <div class="deck-stat"><b>${counts.mastered}</b><span>已掌握</span></div>
+        <div class="deck-stat"><b>${counts.easy}</b><span>太简单</span></div>
+      </div>
+      <div class="deck-actions">
+        <button class="deck-action primary" data-action="open-add">＋ 添加</button>
+        <button class="deck-action" data-action="open-import">导入词库</button>
+        <button class="deck-action" data-action="deck-export" data-deck-id="${deck.id}" ${counts.total ? '' : 'disabled'}>导出词库</button>
+        <button class="deck-action" data-action="deck-rename" data-deck-id="${deck.id}">重命名</button>
+        <button class="deck-action danger" data-action="deck-delete" data-deck-id="${deck.id}">删除</button>
       </div>
       <div class="search-box">
         ${icon('search')}
@@ -478,6 +486,7 @@ function importPreviewHtml(state, ui) {
         }).join('')}</div>`
       : '';
   const rows8 = words.slice(0, 8);
+  const isShared = !!p.sharedDeck || p.format === 'deck';
   const previewTable = rows8.length
     ? `<div class="table-wrap"><table class="preview-table">
         <thead><tr><th>单词</th><th>音标</th><th>释义</th><th>例句</th></tr></thead>
@@ -491,7 +500,8 @@ function importPreviewHtml(state, ui) {
   const summary = `共 ${p.totalRows != null ? p.totalRows : words.length + (p.duplicates || 0) + (p.emptySkipped || 0)} 行，去重后 <b>${words.length}</b> 条${p.duplicates ? `，重复 ${p.duplicates} 条` : ''}${p.emptySkipped ? `，跳过空行 ${p.emptySkipped}` : ''}`;
   return `
   <div class="preview-card">
-    <div class="preview-title">导入预览</div>
+    <div class="preview-title">${isShared ? '🎁 他人分享的词库' : '导入预览'}</div>
+    ${isShared ? '<p class="preview-note">将作为新词库导入，只包含词库内容（不含对方的学习进度）；你现有的词库和学习进度不受影响。</p>' : ''}
     <label class="field-label">新词库名称</label>
     <input id="import-deck-name" class="text-input" type="text" maxlength="40" value="${escapeHtml(ui.importDeckName || '')}" placeholder="给新词库起个名字">
     ${mappingHtml}
@@ -575,7 +585,7 @@ ability	/əˈbɪləti/	n. 能力；才能
         <div class="file-emoji">📄</div>
         <div>
           <div class="file-title">选择 CSV / TSV / TXT / JSON 文件</div>
-          <div class="tiny">UTF-8 编码。JSON 支持单词数组、{ name, words } 或完整备份文件。</div>
+          <div class="tiny">UTF-8 编码。JSON 支持单词数组、{ name, words }、他人分享的词库文件或完整备份文件。</div>
         </div>
         <label class="btn-soft file-btn">选择文件<input type="file" id="import-file" accept=".csv,.tsv,.txt,.json,application/json,text/plain" hidden></label>
       </div>
@@ -687,7 +697,10 @@ export function renderSettings(state, ui) {
         <input id="set-reminder-time" class="time-input" type="time" data-setting="reminderTime" value="${escapeHtml(s.reminderTime)}" ${s.reminderOn ? '' : 'disabled'}>
       </div>
       <div id="reminder-status" class="tiny reminder-status">${escapeHtml(ui.reminderStatus || '')}</div>
-      <p class="tiny">本地通知，不依赖服务器；Android 13+ 首次开启会请求通知权限。</p>
+      <div class="btn-row">
+        <button class="btn-soft" data-action="fix-reminder">检查 / 修复提醒</button>
+      </div>
+      <p class="tiny">本地通知，不依赖服务器；Android 13+ 首次开启会请求通知权限。若提醒经常不准时：请在系统设置中允许本应用通知、允许“闹钟和提醒”（精确闹钟），并关闭本应用的电池优化 / 省电限制，允许后台运行与自启动。</p>
     </div>
 
     <div class="setting-card">
@@ -712,7 +725,7 @@ export function renderSettings(state, ui) {
 
     <div class="setting-card about">
       <h3>关于</h3>
-      <p class="tiny">背单词 v1.8.5 · 单机离线可用 · 数据仅保存在本机</p>
+      <p class="tiny">背单词 v2.0.1 · 单机离线可用 · 数据仅保存在本机</p>
       <p class="tiny">离线词表来自 ECDICT（MIT 许可）；例句来自有道词典公开接口并在构建期打包；在线查词兜底来自 dictionaryapi.dev。</p>
     </div>
   </div>`;

@@ -27,6 +27,7 @@ import {
   deleteDeck,
   deleteWord,
   exportBackupText,
+  exportDeckText,
   findWordByText,
   importDeck,
   loadState,
@@ -62,6 +63,12 @@ import * as views from './views.js';
 let state = null;
 let systemThemeMedia = null;
 let appliedTheme = null;
+// 渲染缓存：内容没变就不重写 innerHTML，避免列表页/学习页无谓的 DOM 重建与掉帧
+let lastViewHtml = '';
+let lastTabbarHtml = '';
+let lastModalHtml = null;
+let wordListFrame = 0;
+let searchFrame = 0;
 
 // 应用内“当前时间”：设置里的 shiftDays 让“下一天”按钮能把日期往后调
 function appNow() {
@@ -88,6 +95,7 @@ const ui = {
   modal: null,
   searchQuery: '',
   reminderStatus: '',
+  lastReminderSyncAt: 0,
   currentQid: null,
   flipped: false,
   reveal: null,
@@ -130,6 +138,8 @@ function boot() {
   render();
   setInterval(tick, 1000);
   document.addEventListener('visibilitychange', onVisibility);
+  // 启动时续期每日提醒窗口（已存在的窗口会重排为从下一个提醒时刻开始的未来 60 天）
+  void initReminders({ silent: true });
 }
 
 /** 应用主题：把设置解析为 light/dark 写到 <html>，并同步主题色、状态栏 */
@@ -161,7 +171,8 @@ function syncCurrentItem(now) {
   return item;
 }
 
-function render() {
+function render(force = false) {
+  if (force) lastViewHtml = '';
   applyTheme();
   const now = appNow();
   if (ui.screen !== 'learn') ui.reveal = null;
@@ -203,21 +214,32 @@ function render() {
   else if (ui.screen === 'add') html = views.renderAdd(state, ui);
   else if (ui.screen === 'stats') html = views.renderStats(state, ui, { now });
   else if (ui.screen === 'settings') html = views.renderSettings(state, ui);
-  view.innerHTML = html;
+  if (html !== lastViewHtml) {
+    view.innerHTML = html;
+    lastViewHtml = html;
+  }
   if (ui.lastScreen !== ui.screen) {
     view.scrollTop = 0;
     window.scrollTo(0, 0);
     ui.lastScreen = ui.screen;
   }
   const tabbar = document.getElementById('tabbar');
-  tabbar.innerHTML = views.renderTabbar(ui);
+  const tabHtml = views.renderTabbar(ui);
+  if (tabHtml !== lastTabbarHtml) {
+    tabbar.innerHTML = tabHtml;
+    lastTabbarHtml = tabHtml;
+  }
   tabbar.style.display = ui.screen === 'add' ? 'none' : '';
   renderModal();
 }
 
 function renderModal() {
   const root = document.getElementById('modal-root');
-  root.innerHTML = views.renderModal(state, ui);
+  const html = views.renderModal(state, ui);
+  if (html !== lastModalHtml) {
+    root.innerHTML = html;
+    lastModalHtml = html;
+  }
   if (ui.modal) {
     document.body.classList.add('modal-open');
   } else {
@@ -294,6 +316,10 @@ function onVisibility() {
     saveState(state);
     if (ui.screen === 'learn') render();
   }
+  // 回到前台时段式续期通知窗口；用户可能刚在系统设置里改了通知/精确闹钟权限
+  if (state.settings.reminderOn && isNative() && Date.now() - (ui.lastReminderSyncAt || 0) > 6 * 3600 * 1000) {
+    void initReminders({ silent: true });
+  }
 }
 
 /* ============================== 小工具 ============================== */
@@ -306,6 +332,23 @@ function defaultImportDeckName() {
 function updateWordListDom() {
   const el = document.getElementById('word-list');
   if (el) el.innerHTML = views.renderWordList(state, ui);
+}
+
+function scheduleWordListUpdate() {
+  if (wordListFrame) return;
+  wordListFrame = requestAnimationFrame(() => {
+    wordListFrame = 0;
+    updateWordListDom();
+  });
+}
+
+function scheduleSearchResultsUpdate() {
+  if (searchFrame) return;
+  searchFrame = requestAnimationFrame(() => {
+    searchFrame = 0;
+    const resEl = document.getElementById('search-results');
+    if (resEl) resEl.innerHTML = views.renderSearchResults(state, ui);
+  });
 }
 
 function updateLookupStatusDom() {
@@ -602,7 +645,7 @@ async function handleSettingChange(el) {
     const n = raw === '' ? 0 : Number(raw);
     if (!Number.isFinite(n) || n < 0 || Math.floor(n) !== n) {
       showToast('请输入 0 或正整数');
-      render();
+      render(true);
       return;
     }
     state.settings[key] = n;
@@ -621,7 +664,7 @@ async function handleSettingChange(el) {
     const n = raw === '' ? NaN : Number(raw);
     if (!Number.isFinite(n) || !Number.isInteger(n) || n < 1 || n > 100) {
       showToast('每组单词数请输入 1–100 的整数');
-      render();
+      render(true);
       return;
     }
     state.settings.groupSize = n;
@@ -637,30 +680,35 @@ async function handleSettingChange(el) {
     state.settings.reminderOn = !!el.checked;
     saveState(state);
     render();
-    const res = await syncDailyReminder(state.settings);
+    const res = await syncDailyReminder(state.settings, { promptExact: true });
+    ui.lastReminderSyncAt = Date.now();
     ui.reminderStatus = res.message;
     updateReminderStatusDom();
-    if (!res.ok) showToast(res.message, 3000);
+    if (!res.ok) showToast(res.message, 3400);
+    else if (res.exact === false) showToast(res.message, 4200);
   } else if (key === 'reminderTime') {
     if (!/^\d{2}:\d{2}$/.test(el.value || '')) {
-      render();
+      render(true);
       return;
     }
     state.settings.reminderTime = el.value;
     saveState(state);
-    const res = await syncDailyReminder(state.settings);
+    const res = await syncDailyReminder(state.settings, { promptExact: true });
+    ui.lastReminderSyncAt = Date.now();
     ui.reminderStatus = res.message;
     updateReminderStatusDom();
-    if (!res.ok) showToast(res.message, 3000);
+    if (!res.ok) showToast(res.message, 3400);
+    else if (res.exact === false) showToast(res.message, 4200);
   }
 }
 
-async function initReminders() {
+async function initReminders(options = {}) {
   if (!state.settings.reminderOn) return;
-  const res = await syncDailyReminder(state.settings);
+  const res = await syncDailyReminder(state.settings, { promptExact: !!options.promptExact });
+  ui.lastReminderSyncAt = Date.now();
   ui.reminderStatus = res.message;
   updateReminderStatusDom();
-  if (!res.ok && isNative()) showToast(res.message, 3200);
+  if (!res.ok && isNative() && options.silent === false) showToast(res.message, 3200);
 }
 
 /* ============================== 词库 / 单词 ============================== */
@@ -908,6 +956,7 @@ function handlePasteParse() {
       ui.importPreview = {
         source: 'paste',
         format: res.format,
+        sharedDeck: !!res.sharedDeck,
         parsed: res.parsed,
         words: res.words,
         duplicates: res.duplicates,
@@ -915,7 +964,7 @@ function handlePasteParse() {
         totalRows: res.totalRows,
         backup: false,
       };
-      if (!ui.importDeckName) ui.importDeckName = defaultImportDeckName();
+      if (!ui.importDeckName) ui.importDeckName = res.deckName || defaultImportDeckName();
     }
     render();
   } catch (e) {
@@ -943,15 +992,16 @@ async function handleImportFile(file) {
           : res.words.length + (res.duplicates || 0) + (res.emptySkipped || 0);
       ui.importPreview = {
         source: 'file',
-        format: 'json',
-        parsed: undefined,
+        format: res.format || 'json',
+        sharedDeck: !!res.sharedDeck,
+        parsed: res.parsed,
         words: res.words,
         duplicates: res.duplicates,
         emptySkipped: res.emptySkipped,
         totalRows,
         backup: false,
       };
-      ui.importDeckName = res.name || baseName || defaultImportDeckName();
+      ui.importDeckName = res.name || res.deckName || baseName || defaultImportDeckName();
       ui.importFileName = file.name;
     }
     render();
@@ -1072,6 +1122,39 @@ async function handleExportBackup() {
   else showToast(res.message || '导出失败', 3000);
 }
 
+async function handleExportDeck(deckId) {
+  const deck = state.decks.find((d) => d.id === deckId);
+  if (!deck) {
+    showToast('词库不存在');
+    return;
+  }
+  const count = state.words.filter((w) => w.deckId === deck.id).length;
+  if (!count) {
+    showToast('词库是空的，没有可导出的单词');
+    return;
+  }
+  let text;
+  try {
+    text = exportDeckText(state, deck.id, appNow());
+  } catch (e) {
+    showToast(e.message || '导出失败', 3000);
+    return;
+  }
+  const safe = String(deck.name || '词库')
+    .replace(/[\\/:*?"<>|\s]+/g, '-')
+    .replace(/-+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 40) || 'deck';
+  const fileName = `wordapp-deck-${safe}.json`;
+  const res = await exportBackupFile(text, fileName, {
+    title: `词库：${deck.name}`,
+    text: `背单词词库「${deck.name}」（${count} 词）`,
+    dialogTitle: '分享 / 导出词库',
+  });
+  if (res.ok) showToast('词库已导出，可发给朋友导入');
+  else showToast(res.message || '导出失败', 3000);
+}
+
 /* ============================== 事件分发 ============================== */
 
 function handleAction(actionEl, e) {
@@ -1126,6 +1209,19 @@ function handleAction(actionEl, e) {
       ui.modal = null;
       ui.currentQid = null;
       render();
+      break;
+    case 'open-import':
+      ui.screen = 'add';
+      ui.addTab = 'file';
+      ui.modal = null;
+      ui.currentQid = null;
+      ui.importPreview = null;
+      ui.importDeckName = '';
+      ui.importFileName = '';
+      render();
+      break;
+    case 'deck-export':
+      handleExportDeck(actionEl.dataset.deckId || state.settings.activeDeckId);
       break;
     case 'answer':
       handleAnswer(actionEl.dataset.value, actionEl.dataset.qid);
@@ -1284,6 +1380,19 @@ function handleAction(actionEl, e) {
     case 'export-backup':
       handleExportBackup();
       break;
+    case 'fix-reminder': {
+      if (!state.settings.reminderOn) {
+        showToast('请先开启每日提醒');
+        break;
+      }
+      syncDailyReminder(state.settings, { promptExact: true }).then((res) => {
+        ui.lastReminderSyncAt = Date.now();
+        ui.reminderStatus = res.message;
+        updateReminderStatusDom();
+        showToast(res.message, res.ok && res.exact !== false ? 2400 : 4200);
+      });
+      break;
+    }
     case 'restore-backup':
       document.getElementById('restore-file')?.click();
       break;
@@ -1455,11 +1564,10 @@ document.addEventListener('input', (e) => {
   if (el.id === 'deck-search') {
     ui.deckQuery = el.value;
     ui.deckLimit = 60;
-    updateWordListDom();
+    scheduleWordListUpdate();
   } else if (el.id === 'search-input') {
     ui.searchQuery = el.value;
-    const resEl = document.getElementById('search-results');
-    if (resEl) resEl.innerHTML = views.renderSearchResults(state, ui);
+    scheduleSearchResultsUpdate();
   } else if (el.id === 'manual-word') {
     ui.manualDraft.word = el.value;
     ui.manualLookup = { status: '', word: '', source: '' };
