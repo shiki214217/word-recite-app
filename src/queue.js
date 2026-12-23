@@ -15,6 +15,7 @@ export function freshToday(date) {
   return {
     date,
     queue: [],
+    parked: [],
     totalReview: 0,
     totalNew: 0,
     doneReview: 0,
@@ -36,6 +37,7 @@ export function ensureToday(state, now) {
     state.today = freshToday(ds);
   }
   const t = state.today;
+  t.parked = Array.isArray(t.parked) ? t.parked : [];
   t.queue = Array.isArray(t.queue) ? t.queue : [];
   t.studied = Array.isArray(t.studied) ? t.studied : [];
   t.totalReview = t.totalReview || 0;
@@ -58,6 +60,7 @@ export function makeItem(today, fields) {
     wordId: fields.wordId,
     type: fields.type,
     retry: !!fields.retry,
+    verify: !!fields.verify,
     early: !!fields.early,
     counted: fields.counted !== false,
     done: false,
@@ -130,6 +133,15 @@ export function rebuildQueue(state, now, earlyIds = null) {
   const remainNew = Math.max(0, (limNew === LIMIT_UNLIMITED ? Infinity : limNew) - today.doneNew);
   const remainReview = Math.max(0, (limReview === LIMIT_UNLIMITED ? Infinity : limReview) - today.doneReview);
 
+  undoLog.delete(today);
+  // 每日额度共享，重学任务按词库隔离。切入空词库也要先暂存。
+  const valid = new Set(state.words.map(w => w.id));
+  const retries = [...(today.parked || []), ...today.queue].filter(
+    it => it && it.retry && !it.done && valid.has(it.wordId),
+  );
+  today.parked = retries.filter(it => !deckWordIds.has(it.wordId));
+  const pendingRetries = retries.filter(it => deckWordIds.has(it.wordId));
+
   if (!deckWords.length) {
     today.queue = [];
     today.totalReview = today.doneReview;
@@ -137,10 +149,6 @@ export function rebuildQueue(state, now, earlyIds = null) {
     return today;
   }
 
-  // 未完成的 10 分钟重试项（只保留当前激活词库的）
-  const pendingRetries = today.queue.filter(
-    (it) => it && !it.done && it.retry && deckWordIds.has(it.wordId),
-  );
   const retryWordIds = new Set(pendingRetries.map((it) => it.wordId));
 
   // 到期复习：今天之前/现在到期的、已学未毕业的、今天还没学过的词
@@ -244,6 +252,7 @@ export function rebuildQueue(state, now, earlyIds = null) {
   newItems.forEach(assignGroup);
   const lastGroup = Math.max(0, groupIdx);
   for (const it of pendingRetries) {
+    if (it.verify) continue;
     it.dueAt = null;
     it.group = Number.isFinite(it.group) ? Math.min(Math.max(0, it.group), lastGroup) : lastGroup;
   }
@@ -257,7 +266,7 @@ export function rebuildQueue(state, now, earlyIds = null) {
   return today;
 }
 
-export function pickNextItem(today, now) {
+export function pickNextItem(today, now, currentQid = null) {
   if (!today) return null;
   let best = null;
   let bestGroup = Infinity;
@@ -265,7 +274,8 @@ export function pickNextItem(today, now) {
   today.queue.forEach((it, idx) => {
     if (!it || it.done) return;
     if (it.dueAt != null && it.dueAt > now) return;
-    const g = Number.isFinite(it.group) ? it.group : 0;
+    // 已展示的卡片保持到作答结束。到期复测优先于下一张普通卡片。
+    const g = it.qid === currentQid ? -2 : it.verify ? -1 : (Number.isFinite(it.group) ? it.group : 0);
     if (g < bestGroup || (g === bestGroup && idx < bestIdx)) {
       best = it;
       bestGroup = g;
@@ -331,6 +341,32 @@ function snapshotToday(state, today, wordId) {
   }
 }
 
+// 只保留本次会话最后一笔变更，不复制词库，也不撤销学习时长或收藏。
+const undoLog = new WeakMap();
+
+export function canUndo(state) {
+  const t = state.today;
+  const log = undoLog.get(t);
+  return !!log && log.queue === t.queue && log.deck === state.settings.activeDeckId;
+}
+
+export function undoAnswer(state, now) {
+  const t = state.today;
+  if (!canUndo(state) || t.date !== dayStr(now)) return false;
+  const log = undoLog.get(t);
+  const id = log.item.wordId;
+  t.queue.length = log.length;
+  t.queue[log.index] = log.item;
+  t.studied.length = log.studied;
+  Object.assign(t, log.counters);
+  if (!log.hadSnapshot) delete t.progressBefore[id];
+  if (log.progress) state.progress[id] = log.progress;
+  else delete state.progress[id];
+  state.stats = log.stats;
+  undoLog.delete(t);
+  return true;
+}
+
 /**
  * 作答一张卡片。
  * action: 'know' | 'unknown' | 'easy'
@@ -342,6 +378,15 @@ export function answerCard(state, qid, action, now) {
   if (!['know', 'unknown', 'easy'].includes(action)) return { ok: false, error: '未知操作' };
 
   const word = state.words.find((w) => w.id === item.wordId);
+  if (!word || (item.dueAt != null && item.dueAt > now)) return { ok: false, error: '暂不可作答' };
+  const { seq, doneNew, doneReview, totalNew, totalReview, summaryGroup, statsBefore } = today;
+  undoLog.set(today, {
+    deck: state.settings.activeDeckId, queue: today.queue, length: today.queue.length,
+    index: today.queue.indexOf(item), item: { ...item }, studied: today.studied.length,
+    counters: { seq, doneNew, doneReview, totalNew, totalReview, summaryGroup, statsBefore },
+    hadSnapshot: Object.prototype.hasOwnProperty.call(today.progressBefore, word.id),
+    progress: state.progress[word.id], stats: { ...state.stats },
+  });
   item.done = true;
   item.doneAt = now;
 
@@ -372,7 +417,15 @@ export function answerCard(state, qid, action, now) {
   let retryAt = null;
   if (word) {
     snapshotToday(state, today, item.wordId);
-    progress = applyAnswer(state.progress[item.wordId], action, now);
+    const prev = state.progress[item.wordId];
+    // 复测通过不再跳一档。组内连续答错也只算一次遗忘。
+    if (item.verify && action !== 'unknown') {
+      progress = { ...prev, answered: prev.answered + 1, lastReviewAt: now };
+    } else if (item.retry && !item.verify && action === 'unknown' && prev) {
+      progress = { ...prev, answered: prev.answered + 1, lastReviewAt: now, due: now + MIN_RETRY_MS };
+    } else {
+      progress = applyAnswer(prev, item.retry && action === 'easy' ? 'know' : action, now);
+    }
     state.progress[item.wordId] = progress;
     state.stats.totalAnswered = (state.stats.totalAnswered || 0) + 1;
     markStudy(state);
@@ -387,6 +440,13 @@ export function answerCard(state, qid, action, now) {
         group: item.group,
       });
       today.queue.push(retry);
+    } else if (item.retry && !item.verify && dayStr(now + MIN_RETRY_MS) === today.date) {
+      // 单独分组，避免阻塞普通小结。跨午夜由次日正常复习接手。
+      retryAt = now + MIN_RETRY_MS;
+      today.queue.push(makeItem(today, {
+        wordId: item.wordId, type: 'review', retry: true, verify: true,
+        counted: false, dueAt: retryAt, group: Number.MAX_SAFE_INTEGER,
+      }));
     }
   }
   return { ok: true, item, word, progress, retryAt };
@@ -395,6 +455,7 @@ export function answerCard(state, qid, action, now) {
 /** 再来一轮：把今天学过的词再排一轮，不重复计入今日复习/新词计数 */
 export function startExtraRound(state, now) {
   const today = ensureToday(state, now);
+  if (today.queue.some(it => it.retry && !it.done)) return false;
   const deckIds = new Set(activeDeckWords(state).map((w) => w.id));
   const ids = [...new Set(today.studied)].filter(
     (id) => deckIds.has(id) && state.words.some((w) => w.id === id),
@@ -419,6 +480,7 @@ export function startExtraRound(state, now) {
 /** 放弃等待中的 10 分钟重试项 */
 export function dropPendingRetries(state, now) {
   const today = ensureToday(state, now);
+  undoLog.delete(today);
   for (const it of today.queue) {
     if (it && !it.done && it.retry) {
       it.done = true;
@@ -510,11 +572,14 @@ export function restartDeckProgress(state, deckId, now) {
   }
   state.stats.totalAnswered = Math.max(0, (state.stats.totalAnswered || 0) - removedAnswered);
   const today = ensureToday(state, now);
+  undoLog.delete(today);
+  today.parked = today.parked.filter(it => !ids.has(it.wordId));
   if (today.progressBefore && typeof today.progressBefore === 'object') {
     for (const id of ids) delete today.progressBefore[id];
   }
   if (state.settings.activeDeckId === deckId) {
     state.today = freshToday(dayStr(now));
+    state.today.parked = today.parked;
     rebuildQueue(state, now);
   } else {
     today.studied = today.studied.filter((id) => !ids.has(id));

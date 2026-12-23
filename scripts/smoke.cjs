@@ -1,0 +1,120 @@
+// 在项目根目录运行，需可用的 Playwright 和 Chrome。仅操作临时浏览器上下文。
+const { chromium } = require('playwright');
+const assert = require('node:assert/strict');
+
+(async () => {
+  const browser = await chromium.launch({ channel: 'chrome' });
+  try {
+    const p = await browser.newPage({ viewport: { width: 375, height: 667 } });
+    const errors = [];
+    p.on('pageerror', error => errors.push(error.message));
+    p.setDefaultTimeout(4000);
+    await p.route('**/*', route => {
+      const file = new URL(route.request().url()).pathname.slice(1) || 'index.html';
+      return ['app.js','styles.css','index.html'].includes(file)
+        ? route.fulfill({ path: 'www/' + file }) : route.abort();
+    });
+    const click = name => p.locator('[data-action="' + name + '"]:visible').first().click();
+    const answer = value => p.locator('[data-action=answer][data-value=' + value + ']').click();
+    const ready = () => p.waitForSelector('#card');
+    const count = () => p.evaluate(() => __wordApp.getState().today.doneNew);
+    await p.clock.install({ time: new Date(2026, 11, 23, 10) });
+    await p.goto('http://localhost/');
+    await click('onboarding-confirm');
+    await ready();
+    const legacy = await p.evaluate(() => {
+      const s = __wordApp.getState();
+      s.settings.dailyNew = 1;
+      s.settings.groupSize = 1;
+      s.stats.totalAnswered = 123;
+      return JSON.stringify(s);
+    });
+    await p.evaluate(() => new Promise(resolve => {
+      const req = indexedDB.deleteDatabase('wordReciter');
+      req.onsuccess = resolve;
+    }));
+    await p.evaluate(() => localStorage.setItem('wordReciter.v1','{broken'));
+    await p.reload();
+    await p.waitForSelector('#export-raw');
+    assert.equal(await p.evaluate(() => localStorage.getItem('wordReciter.v1')), '{broken');
+    await p.evaluate(data => localStorage.setItem('wordReciter.v1', data), legacy);
+    await p.reload();
+    await ready();
+    assert.equal(await p.evaluate(() => __wordApp.getState().stats.totalAnswered), 123);
+    console.log('PASS 旧存档保护与迁移');
+    await answer('unknown');
+    assert.equal(await count(), 1);
+    await click('undo-answer');
+    assert.equal(await count(), 0);
+    await answer('know');
+    await answer('know');
+    await p.waitForSelector('.summary-page');
+    await click('undo-answer');
+    assert.equal(await count(), 0);
+    console.log('PASS 释义页与小结撤销');
+    await p.evaluate(() => {
+      const original = IDBObjectStore.prototype.put;
+      window.resumeWrites = () => { IDBObjectStore.prototype.put = original; };
+      IDBObjectStore.prototype.put = function (value, key) {
+        if (key === 'head') throw new DOMException('full', 'QuotaExceededError');
+        return original.call(this, value, key);
+      };
+    });
+    await answer('unknown');
+    await p.waitForSelector('#save-warning');
+    const diskCount = await p.evaluate(() => new Promise(resolve => {
+      const req = indexedDB.open('wordReciter');
+      req.onsuccess = () => {
+        const store = req.result.transaction('snapshots').objectStore('snapshots');
+        const head = store.get('head');
+        head.onsuccess = () => {
+          const data = store.get('data' + head.result);
+          data.onsuccess = () => resolve(data.result.today.doneNew);
+        };
+      };
+    }));
+    assert.equal(diskCount, 0);
+    await p.evaluate(() => window.resumeWrites());
+    await click('retry-save');
+    await p.waitForSelector('#save-warning', { state: 'hidden' });
+    await p.reload();
+    await ready();
+    assert.equal(await count(), 1);
+    console.log('PASS 写入失败提示、重试、重启恢复');
+    await answer('know');
+    await answer('know');
+    await click('next-group');
+    await p.waitForSelector('#wait-countdown');
+    await p.waitForTimeout(200);
+    await p.reload();
+    await p.waitForSelector('#wait-countdown');
+    await p.clock.fastForward(601000);
+    await p.getByText('延迟复测', { exact: true }).first().waitFor();
+    await answer('know');
+    await answer('know');
+    await p.getByText('今日任务完成').waitFor();
+    assert.equal(await count(), 1);
+    await click('undo-answer');
+    await ready();
+    console.log('PASS 延迟复测、跨重启倒计时、完成页撤销');
+    await p.waitForTimeout(250);
+    await p.evaluate(() => new Promise(resolve => {
+      const req = indexedDB.open('wordReciter');
+      req.onsuccess = () => {
+        const tx = req.result.transaction('snapshots', 'readwrite');
+        const store = tx.objectStore('snapshots');
+        const key = store.get('head');
+        key.onsuccess = () => store.put({}, 'data' + key.result);
+        tx.oncomplete = resolve;
+      };
+    }));
+    await p.reload();
+    p.once('dialog', d => d.accept());
+    await p.locator('#recover-last').click();
+    await p.waitForFunction(() => window.__wordApp?.getState()?.today?.doneNew === 1);
+    assert.deepEqual(errors, []);
+    console.log('PASS 主存档损坏后恢复上份快照');
+  } finally {
+    await browser.close();
+  }
+})().catch(e => { console.error(e); process.exitCode = 1; });

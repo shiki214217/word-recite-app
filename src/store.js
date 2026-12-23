@@ -166,6 +166,7 @@ export function deleteWord(state, wordId) {
   state.words = state.words.filter((w) => w.id !== wordId);
   delete state.progress[wordId];
   if (state.today) {
+    state.today.parked = (state.today.parked || []).filter(it => it.wordId !== wordId);
     state.today.queue = state.today.queue.filter((it) => it.wordId !== wordId);
     state.today.studied = state.today.studied.filter((id) => id !== wordId);
   }
@@ -177,6 +178,7 @@ export function deleteDeck(state, deckId) {
   state.words = state.words.filter((w) => w.deckId !== deckId);
   for (const id of removed) delete state.progress[id];
   if (state.today) {
+    state.today.parked = (state.today.parked || []).filter(it => !removed.has(it.wordId));
     state.today.queue = state.today.queue.filter((it) => !removed.has(it.wordId));
     state.today.studied = state.today.studied.filter((id) => !removed.has(id));
   }
@@ -396,7 +398,7 @@ export function normalizeState(raw) {
             lastStudyDate: typeof rawStatsBefore.lastStudyDate === 'string' ? rawStatsBefore.lastStudyDate : null,
           }
         : null;
-    t.queue = (Array.isArray(raw.today.queue) ? raw.today.queue : [])
+    const readItems = items => (Array.isArray(items) ? items : [])
       .filter((it) => it && wordIds.has(it.wordId))
       .map((it) => ({
         qid: Number.isFinite(it.qid) ? it.qid : t.seq++,
@@ -405,15 +407,16 @@ export function normalizeState(raw) {
         retry: !!it.retry,
         counted: it.counted !== false,
         done: !!it.done,
-        // 旧版的“不认识”重试项带着 10 分钟后的 dueAt；新版不再等待，统一清空
-        dueAt: it.retry ? null : typeof it.dueAt === 'number' ? it.dueAt : null,
+        early: !!it.early,
+        verify: !!it.verify,
+        dueAt: it.retry && !it.verify ? null : Number.isFinite(it.dueAt) ? it.dueAt : null,
         doneAt: typeof it.doneAt === 'number' ? it.doneAt : null,
         dropped: !!it.dropped,
         group: Number.isFinite(it.group) ? it.group : 0,
       }));
-    if (t.seq <= Math.max(0, ...t.queue.map((it) => it.qid || 0))) {
-      t.seq = Math.max(0, ...t.queue.map((it) => it.qid || 0)) + 1;
-    }
+    t.queue = readItems(raw.today.queue);
+    t.parked = readItems(raw.today.parked).filter(it => it.retry && !it.done);
+    for (const item of [...t.queue, ...t.parked]) t.seq = Math.max(t.seq, item.qid + 1);
     // 旧版存档没有今日快照：按今日队列里的作答记录补一份快照，
     // 让升级后「重新开始今天的学习」仍能回到今天第一个词
     const hasSnapshot = Object.prototype.hasOwnProperty.call(raw.today, 'progressBefore');
@@ -448,25 +451,23 @@ export function normalizeState(raw) {
   return state;
 }
 
-export function loadState(storage = globalThis.localStorage) {
-  try {
-    const raw = storage.getItem(STORAGE_KEY);
-    if (!raw) return null;
-    return normalizeState(JSON.parse(raw));
-  } catch (e) {
-    console.warn('读取本地存档失败', e);
-    return null;
+// 本机存档须先校验再迁移，避免把格式异常的数据静默归一化成空词库。
+export function readSnapshot(raw) {
+  if (typeof raw === 'string') raw = JSON.parse(raw);
+  if (!raw || !Array.isArray(raw.words) || !Array.isArray(raw.decks) ||
+      !raw.progress || typeof raw.progress !== 'object' || Array.isArray(raw.progress) ||
+      Object.values(raw.progress).some(p => !p || typeof p !== 'object' || Array.isArray(p)) ||
+      (raw.app && raw.app !== BACKUP_APP) || raw.version > BACKUP_VERSION) {
+    throw new Error('无法识别存档格式');
   }
-}
-
-export function saveState(state, storage = globalThis.localStorage) {
-  try {
-    storage.setItem(STORAGE_KEY, JSON.stringify(state));
-    return true;
-  } catch (e) {
-    console.warn('保存失败', e);
-    return false;
+  const state = normalizeState(raw);
+  if (state.words.length !== raw.words.length || state.decks.length !== raw.decks.length ||
+      new Set(state.words.map(w => w.id)).size !== state.words.length ||
+      new Set(state.decks.map(d => d.id)).size !== state.decks.length ||
+      Object.keys(state.progress).length !== Object.keys(raw.progress).length) {
+    throw new Error('存档中的词库或进度不完整');
   }
+  return state;
 }
 
 /** 备份对象：词库 + 进度 + 设置 + 统计（不含今日队列） */
@@ -500,7 +501,7 @@ export function isBackupObject(obj) {
 export function restoreFromBackup(obj) {
   if (!isBackupObject(obj)) throw new Error('不是有效的备份文件');
   if (!Array.isArray(obj.decks) || !Array.isArray(obj.words)) throw new Error('备份缺少词库数据');
-  const state = normalizeState(obj);
+  const state = readSnapshot(obj);
   state.today = null;
   state.settings.onboarded = true;
   return state;

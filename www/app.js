@@ -14,10 +14,10 @@
       __defProp(target, name, { get: all[name], enumerable: true });
   };
 
-  // node_modules/@capacitor/core/dist/index.js
+  // node_modules/.pnpm/@capacitor+core@9.2.0/node_modules/@capacitor/core/dist/index.js
   var ExceptionCode, CapacitorException, getPlatformId, createCapacitor, initCapacitorGlobal, Capacitor, registerPlugin, WebPlugin, encode, decode, CapacitorCookiesPluginWeb, CapacitorCookies, readBlobAsBase64, normalizeHttpHeaders, buildUrlParams, buildRequestInit, CapacitorHttpPluginWeb, CapacitorHttp, SystemBarsStyle, SystemBarType, SystemBarsPluginWeb, SystemBars;
   var init_dist = __esm({
-    "node_modules/@capacitor/core/dist/index.js"() {
+    "node_modules/.pnpm/@capacitor+core@9.2.0/node_modules/@capacitor/core/dist/index.js"() {
       (function(ExceptionCode2) {
         ExceptionCode2["Unimplemented"] = "UNIMPLEMENTED";
         ExceptionCode2["Unavailable"] = "UNAVAILABLE";
@@ -528,10 +528,10 @@
     }
   });
 
-  // node_modules/@capacitor/status-bar/dist/esm/definitions.js
+  // node_modules/.pnpm/@capacitor+status-bar@9.0.2_@capacitor+core@9.2.0/node_modules/@capacitor/status-bar/dist/esm/definitions.js
   var Style, Animation, StatusBarAnimation, StatusBarStyle;
   var init_definitions = __esm({
-    "node_modules/@capacitor/status-bar/dist/esm/definitions.js"() {
+    "node_modules/.pnpm/@capacitor+status-bar@9.0.2_@capacitor+core@9.2.0/node_modules/@capacitor/status-bar/dist/esm/definitions.js"() {
       (function(Style2) {
         Style2["Dark"] = "DARK";
         Style2["Light"] = "LIGHT";
@@ -547,7 +547,7 @@
     }
   });
 
-  // node_modules/@capacitor/status-bar/dist/esm/index.js
+  // node_modules/.pnpm/@capacitor+status-bar@9.0.2_@capacitor+core@9.2.0/node_modules/@capacitor/status-bar/dist/esm/index.js
   var esm_exports = {};
   __export(esm_exports, {
     Animation: () => Animation,
@@ -558,17 +558,17 @@
   });
   var StatusBar;
   var init_esm = __esm({
-    "node_modules/@capacitor/status-bar/dist/esm/index.js"() {
+    "node_modules/.pnpm/@capacitor+status-bar@9.0.2_@capacitor+core@9.2.0/node_modules/@capacitor/status-bar/dist/esm/index.js"() {
       init_dist();
       init_definitions();
       StatusBar = registerPlugin("StatusBar");
     }
   });
 
-  // node_modules/@capacitor-community/text-to-speech/dist/esm/definitions.js
+  // node_modules/.pnpm/@capacitor-community+text-t_7870f3724e2bc53ce401a623bd7a3883/node_modules/@capacitor-community/text-to-speech/dist/esm/definitions.js
   var QueueStrategy;
   var init_definitions2 = __esm({
-    "node_modules/@capacitor-community/text-to-speech/dist/esm/definitions.js"() {
+    "node_modules/.pnpm/@capacitor-community+text-t_7870f3724e2bc53ce401a623bd7a3883/node_modules/@capacitor-community/text-to-speech/dist/esm/definitions.js"() {
       (function(QueueStrategy2) {
         QueueStrategy2[QueueStrategy2["Flush"] = 0] = "Flush";
         QueueStrategy2[QueueStrategy2["Add"] = 1] = "Add";
@@ -576,14 +576,14 @@
     }
   });
 
-  // node_modules/@capacitor-community/text-to-speech/dist/esm/web.js
+  // node_modules/.pnpm/@capacitor-community+text-t_7870f3724e2bc53ce401a623bd7a3883/node_modules/@capacitor-community/text-to-speech/dist/esm/web.js
   var web_exports = {};
   __export(web_exports, {
     TextToSpeechWeb: () => TextToSpeechWeb
   });
   var TextToSpeechWeb;
   var init_web = __esm({
-    "node_modules/@capacitor-community/text-to-speech/dist/esm/web.js"() {
+    "node_modules/.pnpm/@capacitor-community+text-t_7870f3724e2bc53ce401a623bd7a3883/node_modules/@capacitor-community/text-to-speech/dist/esm/web.js"() {
       init_dist();
       TextToSpeechWeb = class extends WebPlugin {
         constructor() {
@@ -630,8 +630,8 @@
           return { voices };
         }
         async isLanguageSupported(options) {
-          const result = await this.getSupportedLanguages();
-          const isLanguageSupported = result.languages.includes(options.lang);
+          const result2 = await this.getSupportedLanguages();
+          const isLanguageSupported = result2.languages.includes(options.lang);
           return { supported: isLanguageSupported };
         }
         async openInstall() {
@@ -678,7 +678,7 @@
     }
   });
 
-  // node_modules/@capacitor-community/text-to-speech/dist/esm/index.js
+  // node_modules/.pnpm/@capacitor-community+text-t_7870f3724e2bc53ce401a623bd7a3883/node_modules/@capacitor-community/text-to-speech/dist/esm/index.js
   var esm_exports2 = {};
   __export(esm_exports2, {
     QueueStrategy: () => QueueStrategy,
@@ -686,7 +686,7 @@
   });
   var TextToSpeech;
   var init_esm2 = __esm({
-    "node_modules/@capacitor-community/text-to-speech/dist/esm/index.js"() {
+    "node_modules/.pnpm/@capacitor-community+text-t_7870f3724e2bc53ce401a623bd7a3883/node_modules/@capacitor-community/text-to-speech/dist/esm/index.js"() {
       init_dist();
       init_definitions2();
       TextToSpeech = registerPlugin("TextToSpeech", {
@@ -698,10 +698,10 @@
     }
   });
 
-  // node_modules/@capacitor/local-notifications/dist/esm/definitions.js
+  // node_modules/.pnpm/@capacitor+local-notifications@9.0.0_@capacitor+core@9.2.0/node_modules/@capacitor/local-notifications/dist/esm/definitions.js
   var Weekday;
   var init_definitions3 = __esm({
-    "node_modules/@capacitor/local-notifications/dist/esm/definitions.js"() {
+    "node_modules/.pnpm/@capacitor+local-notifications@9.0.0_@capacitor+core@9.2.0/node_modules/@capacitor/local-notifications/dist/esm/definitions.js"() {
       (function(Weekday2) {
         Weekday2[Weekday2["Sunday"] = 1] = "Sunday";
         Weekday2[Weekday2["Monday"] = 2] = "Monday";
@@ -714,14 +714,14 @@
     }
   });
 
-  // node_modules/@capacitor/local-notifications/dist/esm/web.js
+  // node_modules/.pnpm/@capacitor+local-notifications@9.0.0_@capacitor+core@9.2.0/node_modules/@capacitor/local-notifications/dist/esm/web.js
   var web_exports2 = {};
   __export(web_exports2, {
     LocalNotificationsWeb: () => LocalNotificationsWeb
   });
   var LocalNotificationsWeb;
   var init_web2 = __esm({
-    "node_modules/@capacitor/local-notifications/dist/esm/web.js"() {
+    "node_modules/.pnpm/@capacitor+local-notifications@9.0.0_@capacitor+core@9.2.0/node_modules/@capacitor/local-notifications/dist/esm/web.js"() {
       init_dist();
       LocalNotificationsWeb = class extends WebPlugin {
         constructor() {
@@ -943,7 +943,7 @@
     }
   });
 
-  // node_modules/@capacitor/local-notifications/dist/esm/index.js
+  // node_modules/.pnpm/@capacitor+local-notifications@9.0.0_@capacitor+core@9.2.0/node_modules/@capacitor/local-notifications/dist/esm/index.js
   var esm_exports3 = {};
   __export(esm_exports3, {
     LocalNotifications: () => LocalNotifications,
@@ -951,7 +951,7 @@
   });
   var LocalNotifications;
   var init_esm3 = __esm({
-    "node_modules/@capacitor/local-notifications/dist/esm/index.js"() {
+    "node_modules/.pnpm/@capacitor+local-notifications@9.0.0_@capacitor+core@9.2.0/node_modules/@capacitor/local-notifications/dist/esm/index.js"() {
       init_dist();
       init_definitions3();
       LocalNotifications = registerPlugin("LocalNotifications", {
@@ -960,7 +960,7 @@
     }
   });
 
-  // node_modules/@capacitor/synapse/dist/synapse.mjs
+  // node_modules/.pnpm/@capacitor+synapse@1.0.4/node_modules/@capacitor/synapse/dist/synapse.mjs
   function s(t) {
     t.CapacitorUtils.Synapse = new Proxy(
       {},
@@ -1007,14 +1007,14 @@
     typeof window > "u" || (window.CapacitorUtils = window.CapacitorUtils || {}, window.Capacitor !== void 0 && !t ? s(window) : window.cordova !== void 0 && u(window));
   }
   var init_synapse = __esm({
-    "node_modules/@capacitor/synapse/dist/synapse.mjs"() {
+    "node_modules/.pnpm/@capacitor+synapse@1.0.4/node_modules/@capacitor/synapse/dist/synapse.mjs"() {
     }
   });
 
-  // node_modules/@capacitor/filesystem/dist/esm/definitions.js
+  // node_modules/.pnpm/@capacitor+filesystem@9.0.0_@capacitor+core@9.2.0/node_modules/@capacitor/filesystem/dist/esm/definitions.js
   var Directory, Encoding, FilesystemDirectory, FilesystemEncoding;
   var init_definitions4 = __esm({
-    "node_modules/@capacitor/filesystem/dist/esm/definitions.js"() {
+    "node_modules/.pnpm/@capacitor+filesystem@9.0.0_@capacitor+core@9.2.0/node_modules/@capacitor/filesystem/dist/esm/definitions.js"() {
       (function(Directory2) {
         Directory2["Documents"] = "DOCUMENTS";
         Directory2["Data"] = "DATA";
@@ -1036,7 +1036,7 @@
     }
   });
 
-  // node_modules/@capacitor/filesystem/dist/esm/web.js
+  // node_modules/.pnpm/@capacitor+filesystem@9.0.0_@capacitor+core@9.2.0/node_modules/@capacitor/filesystem/dist/esm/web.js
   var web_exports3 = {};
   __export(web_exports3, {
     FilesystemWeb: () => FilesystemWeb
@@ -1062,7 +1062,7 @@
   }
   var FilesystemWeb;
   var init_web3 = __esm({
-    "node_modules/@capacitor/filesystem/dist/esm/web.js"() {
+    "node_modules/.pnpm/@capacitor+filesystem@9.0.0_@capacitor+core@9.2.0/node_modules/@capacitor/filesystem/dist/esm/web.js"() {
       init_dist();
       init_definitions4();
       FilesystemWeb = class _FilesystemWeb extends WebPlugin {
@@ -1109,13 +1109,13 @@
               }
               blob = new Blob([allChunks.buffer], { type: contentType || void 0 });
             }
-            const result = await this.writeFile({
+            const result2 = await this.writeFile({
               path: options.path,
               directory: (_a = options.directory) !== null && _a !== void 0 ? _a : void 0,
               recursive: (_b = options.recursive) !== null && _b !== void 0 ? _b : false,
               data: blob
             });
-            return { path: result.uri, blob };
+            return { path: result2.uri, blob };
           };
         }
         readFileInChunks(_options, _callback) {
@@ -1609,7 +1609,7 @@
     }
   });
 
-  // node_modules/@capacitor/filesystem/dist/esm/index.js
+  // node_modules/.pnpm/@capacitor+filesystem@9.0.0_@capacitor+core@9.2.0/node_modules/@capacitor/filesystem/dist/esm/index.js
   var esm_exports4 = {};
   __export(esm_exports4, {
     Directory: () => Directory,
@@ -1620,7 +1620,7 @@
   });
   var Filesystem;
   var init_esm4 = __esm({
-    "node_modules/@capacitor/filesystem/dist/esm/index.js"() {
+    "node_modules/.pnpm/@capacitor+filesystem@9.0.0_@capacitor+core@9.2.0/node_modules/@capacitor/filesystem/dist/esm/index.js"() {
       init_dist();
       init_synapse();
       init_definitions4();
@@ -1631,20 +1631,20 @@
     }
   });
 
-  // node_modules/@capacitor/share/dist/esm/definitions.js
+  // node_modules/.pnpm/@capacitor+share@9.0.2_@capacitor+core@9.2.0/node_modules/@capacitor/share/dist/esm/definitions.js
   var init_definitions5 = __esm({
-    "node_modules/@capacitor/share/dist/esm/definitions.js"() {
+    "node_modules/.pnpm/@capacitor+share@9.0.2_@capacitor+core@9.2.0/node_modules/@capacitor/share/dist/esm/definitions.js"() {
     }
   });
 
-  // node_modules/@capacitor/share/dist/esm/web.js
+  // node_modules/.pnpm/@capacitor+share@9.0.2_@capacitor+core@9.2.0/node_modules/@capacitor/share/dist/esm/web.js
   var web_exports4 = {};
   __export(web_exports4, {
     ShareWeb: () => ShareWeb
   });
   var ShareWeb;
   var init_web4 = __esm({
-    "node_modules/@capacitor/share/dist/esm/web.js"() {
+    "node_modules/.pnpm/@capacitor+share@9.0.2_@capacitor+core@9.2.0/node_modules/@capacitor/share/dist/esm/web.js"() {
       init_dist();
       ShareWeb = class extends WebPlugin {
         async canShare() {
@@ -1669,14 +1669,14 @@
     }
   });
 
-  // node_modules/@capacitor/share/dist/esm/index.js
+  // node_modules/.pnpm/@capacitor+share@9.0.2_@capacitor+core@9.2.0/node_modules/@capacitor/share/dist/esm/index.js
   var esm_exports5 = {};
   __export(esm_exports5, {
     Share: () => Share
   });
   var Share;
   var init_esm5 = __esm({
-    "node_modules/@capacitor/share/dist/esm/index.js"() {
+    "node_modules/.pnpm/@capacitor+share@9.0.2_@capacitor+core@9.2.0/node_modules/@capacitor/share/dist/esm/index.js"() {
       init_dist();
       init_definitions5();
       Share = registerPlugin("Share", {
@@ -1991,6 +1991,7 @@
     return {
       date,
       queue: [],
+      parked: [],
       totalReview: 0,
       totalNew: 0,
       doneReview: 0,
@@ -2011,6 +2012,7 @@
       state2.today = freshToday(ds);
     }
     const t = state2.today;
+    t.parked = Array.isArray(t.parked) ? t.parked : [];
     t.queue = Array.isArray(t.queue) ? t.queue : [];
     t.studied = Array.isArray(t.studied) ? t.studied : [];
     t.totalReview = t.totalReview || 0;
@@ -2032,6 +2034,7 @@
       wordId: fields.wordId,
       type: fields.type,
       retry: !!fields.retry,
+      verify: !!fields.verify,
       early: !!fields.early,
       counted: fields.counted !== false,
       done: false,
@@ -2089,15 +2092,19 @@
     const limReview = limitOf(state2.settings.dailyReview, state2.settings.dailyReviewUnlimited);
     const remainNew = Math.max(0, (limNew === LIMIT_UNLIMITED ? Infinity : limNew) - today.doneNew);
     const remainReview = Math.max(0, (limReview === LIMIT_UNLIMITED ? Infinity : limReview) - today.doneReview);
+    undoLog.delete(today);
+    const valid = new Set(state2.words.map((w) => w.id));
+    const retries = [...today.parked || [], ...today.queue].filter(
+      (it) => it && it.retry && !it.done && valid.has(it.wordId)
+    );
+    today.parked = retries.filter((it) => !deckWordIds.has(it.wordId));
+    const pendingRetries = retries.filter((it) => deckWordIds.has(it.wordId));
     if (!deckWords.length) {
       today.queue = [];
       today.totalReview = today.doneReview;
       today.totalNew = today.doneNew;
       return today;
     }
-    const pendingRetries = today.queue.filter(
-      (it) => it && !it.done && it.retry && deckWordIds.has(it.wordId)
-    );
     const retryWordIds = new Set(pendingRetries.map((it) => it.wordId));
     const reviewCandidates = deckWords.filter((w) => {
       if (studied.has(w.id) || retryWordIds.has(w.id)) return false;
@@ -2182,6 +2189,7 @@
     newItems.forEach(assignGroup);
     const lastGroup = Math.max(0, groupIdx);
     for (const it of pendingRetries) {
+      if (it.verify) continue;
       it.dueAt = null;
       it.group = Number.isFinite(it.group) ? Math.min(Math.max(0, it.group), lastGroup) : lastGroup;
     }
@@ -2191,7 +2199,7 @@
     today.summaryGroup = null;
     return today;
   }
-  function pickNextItem(today, now) {
+  function pickNextItem(today, now, currentQid = null) {
     if (!today) return null;
     let best = null;
     let bestGroup = Infinity;
@@ -2199,7 +2207,7 @@
     today.queue.forEach((it, idx) => {
       if (!it || it.done) return;
       if (it.dueAt != null && it.dueAt > now) return;
-      const g = Number.isFinite(it.group) ? it.group : 0;
+      const g = it.qid === currentQid ? -2 : it.verify ? -1 : Number.isFinite(it.group) ? it.group : 0;
       if (g < bestGroup || g === bestGroup && idx < bestIdx) {
         best = it;
         bestGroup = g;
@@ -2254,12 +2262,48 @@
       };
     }
   }
+  var undoLog = /* @__PURE__ */ new WeakMap();
+  function canUndo(state2) {
+    const t = state2.today;
+    const log = undoLog.get(t);
+    return !!log && log.queue === t.queue && log.deck === state2.settings.activeDeckId;
+  }
+  function undoAnswer(state2, now) {
+    const t = state2.today;
+    if (!canUndo(state2) || t.date !== dayStr(now)) return false;
+    const log = undoLog.get(t);
+    const id = log.item.wordId;
+    t.queue.length = log.length;
+    t.queue[log.index] = log.item;
+    t.studied.length = log.studied;
+    Object.assign(t, log.counters);
+    if (!log.hadSnapshot) delete t.progressBefore[id];
+    if (log.progress) state2.progress[id] = log.progress;
+    else delete state2.progress[id];
+    state2.stats = log.stats;
+    undoLog.delete(t);
+    return true;
+  }
   function answerCard(state2, qid, action, now) {
     const today = ensureToday(state2, now);
     const item = today.queue.find((it) => it && it.qid === qid && !it.done);
     if (!item) return { ok: false, error: "卡片已处理或不存在" };
     if (!["know", "unknown", "easy"].includes(action)) return { ok: false, error: "未知操作" };
     const word = state2.words.find((w) => w.id === item.wordId);
+    if (!word || item.dueAt != null && item.dueAt > now) return { ok: false, error: "暂不可作答" };
+    const { seq, doneNew, doneReview, totalNew, totalReview, summaryGroup, statsBefore } = today;
+    undoLog.set(today, {
+      deck: state2.settings.activeDeckId,
+      queue: today.queue,
+      length: today.queue.length,
+      index: today.queue.indexOf(item),
+      item: { ...item },
+      studied: today.studied.length,
+      counters: { seq, doneNew, doneReview, totalNew, totalReview, summaryGroup, statsBefore },
+      hadSnapshot: Object.prototype.hasOwnProperty.call(today.progressBefore, word.id),
+      progress: state2.progress[word.id],
+      stats: { ...state2.stats }
+    });
     item.done = true;
     item.doneAt = now;
     if (item.counted && !item.retry) {
@@ -2285,7 +2329,14 @@
     let retryAt = null;
     if (word) {
       snapshotToday(state2, today, item.wordId);
-      progress = applyAnswer(state2.progress[item.wordId], action, now);
+      const prev = state2.progress[item.wordId];
+      if (item.verify && action !== "unknown") {
+        progress = { ...prev, answered: prev.answered + 1, lastReviewAt: now };
+      } else if (item.retry && !item.verify && action === "unknown" && prev) {
+        progress = { ...prev, answered: prev.answered + 1, lastReviewAt: now, due: now + MIN_RETRY_MS };
+      } else {
+        progress = applyAnswer(prev, item.retry && action === "easy" ? "know" : action, now);
+      }
       state2.progress[item.wordId] = progress;
       state2.stats.totalAnswered = (state2.stats.totalAnswered || 0) + 1;
       markStudy(state2);
@@ -2299,12 +2350,24 @@
           group: item.group
         });
         today.queue.push(retry);
+      } else if (item.retry && !item.verify && dayStr(now + MIN_RETRY_MS) === today.date) {
+        retryAt = now + MIN_RETRY_MS;
+        today.queue.push(makeItem(today, {
+          wordId: item.wordId,
+          type: "review",
+          retry: true,
+          verify: true,
+          counted: false,
+          dueAt: retryAt,
+          group: Number.MAX_SAFE_INTEGER
+        }));
       }
     }
     return { ok: true, item, word, progress, retryAt };
   }
   function dropPendingRetries(state2, now) {
     const today = ensureToday(state2, now);
+    undoLog.delete(today);
     for (const it of today.queue) {
       if (it && !it.done && it.retry) {
         it.done = true;
@@ -2373,11 +2436,14 @@
     }
     state2.stats.totalAnswered = Math.max(0, (state2.stats.totalAnswered || 0) - removedAnswered);
     const today = ensureToday(state2, now);
+    undoLog.delete(today);
+    today.parked = today.parked.filter((it) => !ids.has(it.wordId));
     if (today.progressBefore && typeof today.progressBefore === "object") {
       for (const id of ids) delete today.progressBefore[id];
     }
     if (state2.settings.activeDeckId === deckId) {
       state2.today = freshToday(dayStr(now));
+      state2.today.parked = today.parked;
       rebuildQueue(state2, now);
     } else {
       today.studied = today.studied.filter((id) => !ids.has(id));
@@ -2405,7 +2471,7 @@
   function forecast7(state2, now) {
     const words = activeDeckWords(state2);
     const base = startOfDay(now);
-    const result = [];
+    const result2 = [];
     for (let i = 0; i < 7; i++) {
       const dayStart = base + i * DAY_MS;
       const from = i === 0 ? -Infinity : dayStart;
@@ -2416,14 +2482,14 @@
         if (!p || !p.answered || p.graduated || p.due == null) continue;
         if (p.due >= from && p.due <= to) count += 1;
       }
-      result.push({
+      result2.push({
         offset: i,
         start: dayStart,
         label: i === 0 ? "今天" : i === 1 ? "明天" : `${new Date(dayStart).getMonth() + 1}/${new Date(dayStart).getDate()}`,
         count
       });
     }
-    return result;
+    return result2;
   }
 
   // src/store.js
@@ -2571,6 +2637,7 @@
     state2.words = state2.words.filter((w) => w.id !== wordId);
     delete state2.progress[wordId];
     if (state2.today) {
+      state2.today.parked = (state2.today.parked || []).filter((it) => it.wordId !== wordId);
       state2.today.queue = state2.today.queue.filter((it) => it.wordId !== wordId);
       state2.today.studied = state2.today.studied.filter((id) => id !== wordId);
     }
@@ -2581,6 +2648,7 @@
     state2.words = state2.words.filter((w) => w.deckId !== deckId);
     for (const id of removed) delete state2.progress[id];
     if (state2.today) {
+      state2.today.parked = (state2.today.parked || []).filter((it) => !removed.has(it.wordId));
       state2.today.queue = state2.today.queue.filter((it) => !removed.has(it.wordId));
       state2.today.studied = state2.today.studied.filter((id) => !removed.has(id));
     }
@@ -2766,22 +2834,23 @@
         streakDays: Number.isFinite(rawStatsBefore.streakDays) ? Math.max(0, rawStatsBefore.streakDays) : 0,
         lastStudyDate: typeof rawStatsBefore.lastStudyDate === "string" ? rawStatsBefore.lastStudyDate : null
       } : null;
-      t.queue = (Array.isArray(raw.today.queue) ? raw.today.queue : []).filter((it) => it && wordIds.has(it.wordId)).map((it) => ({
+      const readItems = (items) => (Array.isArray(items) ? items : []).filter((it) => it && wordIds.has(it.wordId)).map((it) => ({
         qid: Number.isFinite(it.qid) ? it.qid : t.seq++,
         wordId: it.wordId,
         type: it.type === "new" ? "new" : "review",
         retry: !!it.retry,
         counted: it.counted !== false,
         done: !!it.done,
-        // 旧版的“不认识”重试项带着 10 分钟后的 dueAt；新版不再等待，统一清空
-        dueAt: it.retry ? null : typeof it.dueAt === "number" ? it.dueAt : null,
+        early: !!it.early,
+        verify: !!it.verify,
+        dueAt: it.retry && !it.verify ? null : Number.isFinite(it.dueAt) ? it.dueAt : null,
         doneAt: typeof it.doneAt === "number" ? it.doneAt : null,
         dropped: !!it.dropped,
         group: Number.isFinite(it.group) ? it.group : 0
       }));
-      if (t.seq <= Math.max(0, ...t.queue.map((it) => it.qid || 0))) {
-        t.seq = Math.max(0, ...t.queue.map((it) => it.qid || 0)) + 1;
-      }
+      t.queue = readItems(raw.today.queue);
+      t.parked = readItems(raw.today.parked).filter((it) => it.retry && !it.done);
+      for (const item of [...t.queue, ...t.parked]) t.seq = Math.max(t.seq, item.qid + 1);
       const hasSnapshot = Object.prototype.hasOwnProperty.call(raw.today, "progressBefore");
       if (!hasSnapshot && t.studied.length) {
         const todayStart = (/* @__PURE__ */ new Date(`${t.date}T00:00:00`)).getTime();
@@ -2811,24 +2880,16 @@
     }
     return state2;
   }
-  function loadState(storage = globalThis.localStorage) {
-    try {
-      const raw = storage.getItem(STORAGE_KEY);
-      if (!raw) return null;
-      return normalizeState(JSON.parse(raw));
-    } catch (e) {
-      console.warn("读取本地存档失败", e);
-      return null;
+  function readSnapshot(raw) {
+    if (typeof raw === "string") raw = JSON.parse(raw);
+    if (!raw || !Array.isArray(raw.words) || !Array.isArray(raw.decks) || !raw.progress || typeof raw.progress !== "object" || Array.isArray(raw.progress) || Object.values(raw.progress).some((p) => !p || typeof p !== "object" || Array.isArray(p)) || raw.app && raw.app !== BACKUP_APP || raw.version > BACKUP_VERSION) {
+      throw new Error("无法识别存档格式");
     }
-  }
-  function saveState(state2, storage = globalThis.localStorage) {
-    try {
-      storage.setItem(STORAGE_KEY, JSON.stringify(state2));
-      return true;
-    } catch (e) {
-      console.warn("保存失败", e);
-      return false;
+    const state2 = normalizeState(raw);
+    if (state2.words.length !== raw.words.length || state2.decks.length !== raw.decks.length || new Set(state2.words.map((w) => w.id)).size !== state2.words.length || new Set(state2.decks.map((d) => d.id)).size !== state2.decks.length || Object.keys(state2.progress).length !== Object.keys(raw.progress).length) {
+      throw new Error("存档中的词库或进度不完整");
     }
+    return state2;
   }
   function buildBackup(state2, now = Date.now()) {
     return {
@@ -2851,7 +2912,7 @@
   function restoreFromBackup(obj) {
     if (!isBackupObject(obj)) throw new Error("不是有效的备份文件");
     if (!Array.isArray(obj.decks) || !Array.isArray(obj.words)) throw new Error("备份缺少词库数据");
-    const state2 = normalizeState(obj);
+    const state2 = readSnapshot(obj);
     state2.today = null;
     state2.settings.onboarded = true;
     return state2;
@@ -3655,6 +3716,130 @@
     return "light";
   }
 
+  // src/persistence.js
+  function result(request) {
+    return new Promise((resolve2, reject) => {
+      request.onsuccess = () => resolve2(request.result);
+      request.onerror = () => reject(request.error);
+    });
+  }
+  async function openSnapshots() {
+    const request = indexedDB.open("wordReciter", 1);
+    request.onupgradeneeded = () => request.result.createObjectStore("snapshots");
+    const db = await result(request);
+    db.onversionchange = () => db.close();
+    const store = db.transaction("snapshots").objectStore("snapshots");
+    const [head, entries] = await Promise.all([result(store.get("head")), result(store.count())]);
+    const fresh = entries === 0;
+    let slot = head === 0 ? 0 : 1;
+    const dirty = [true, true];
+    async function read(index) {
+      const s2 = db.transaction("snapshots").objectStore("snapshots");
+      const [data, words] = await Promise.all([
+        result(s2.get("data" + index)),
+        result(s2.get("words" + index))
+      ]);
+      if (data === void 0 && words === void 0) return null;
+      return { ...data, words };
+    }
+    async function load() {
+      const raw = fresh ? localStorage.getItem(STORAGE_KEY) : await read(slot);
+      if (fresh && raw === null) return { state: null };
+      try {
+        if (!fresh && head !== 0 && head !== 1) throw new Error("存档索引损坏");
+        return { state: readSnapshot(raw) };
+      } catch (error) {
+        const previous = fresh ? null : await read(1 - slot);
+        let fallback = null;
+        if (previous) {
+          try {
+            fallback = readSnapshot(previous);
+          } catch {
+          }
+        }
+        return { error, raw, fallback };
+      }
+    }
+    let tail = Promise.resolve();
+    function save(state2, catalogChanged = true, recovering = false) {
+      const write = async () => {
+        if (catalogChanged) dirty.fill(true);
+        const next = recovering ? slot : 1 - slot;
+        const tx = db.transaction("snapshots", "readwrite");
+        const done = new Promise((resolve2, reject) => {
+          tx.oncomplete = resolve2;
+          tx.onabort = () => reject(tx.error || new Error("存档事务已取消"));
+        });
+        const s2 = tx.objectStore("snapshots");
+        const { words, ...data } = state2;
+        try {
+          if (recovering && !fresh) {
+            s2.put(recovering.raw, "damaged");
+          }
+          if (dirty[next]) s2.put(words, "words" + next);
+          s2.put(data, "data" + next);
+          s2.put(next, "head");
+        } catch (err) {
+          tx.abort();
+          await done.catch(() => {
+          });
+          throw err;
+        }
+        await done;
+        dirty[next] = false;
+        slot = next;
+      };
+      const pending = tail.then(write);
+      tail = pending.catch(() => {
+      });
+      return pending;
+    }
+    return { load, save };
+  }
+
+  // src/recovery.js
+  function showRecovery(problem, snapshots2) {
+    console.error("读取本地存档失败", problem.error);
+    const view = document.getElementById("view");
+    view.innerHTML = `<section class="state-card">
+    <h2>无法读取学习存档</h2>
+    <p>原始数据未被覆盖。请重试，或选择可用的备份。</p>
+    <div class="state-actions col">
+      <button id="retry-read" class="btn-primary">重新读取</button>
+      ${problem.fallback ? '<button id="recover-last" class="btn-soft">恢复上一份存档</button>' : ""}
+      ${problem.raw != null ? '<button id="export-raw" class="btn-soft">导出异常原件</button>' : ""}
+      ${snapshots2 ? '<label class="btn-soft">导入 JSON 备份<input hidden type="file" id="recover-file" accept=".json"></label>' : ""}
+    </div></section>`;
+    view.querySelector("#retry-read").onclick = () => location.reload();
+    const raw = view.querySelector("#export-raw");
+    if (raw) raw.onclick = async () => {
+      const text = typeof problem.raw === "string" ? problem.raw : JSON.stringify(problem.raw);
+      const res = await exportBackupFile(text, "wordapp-damaged.json");
+      if (!res.ok) showToast(res.message || "导出失败");
+    };
+    async function recover(next) {
+      if (!window.confirm("确定恢复这份存档？共 " + next.words.length + " 个单词。")) return;
+      try {
+        await snapshots2.save(next, true, problem);
+        location.reload();
+      } catch {
+        showToast("恢复失败，请检查存储空间后重试");
+      }
+    }
+    const last = view.querySelector("#recover-last");
+    if (last) last.onclick = () => recover(problem.fallback);
+    const file = view.querySelector("#recover-file");
+    if (file) file.onchange = async () => {
+      if (!file.files.length) return;
+      try {
+        await recover(readSnapshot(await file.files[0].text()));
+      } catch {
+        showToast("无法识别备份文件");
+      }
+      file.value = "";
+    };
+  }
+
   // src/views.js
   function fmtTotal(today, kind, settings) {
     const unlimited = kind === "new" ? settings.dailyNewUnlimited : settings.dailyReviewUnlimited;
@@ -3684,7 +3869,7 @@
     const word = state2.words.find((w) => w.id === item.wordId);
     if (!word) return "";
     const p = state2.progress[word.id];
-    const tag = item.retry ? "重测" : item.type === "new" ? "新词" : relativeTag(p, now);
+    const tag = item.verify ? "延迟复测" : item.retry ? "组内重学" : item.type === "new" ? "新词" : relativeTag(p, now);
     const meaning = word.meaning || "（暂无释义，可在词库中补全）";
     return `
   <div class="card-stage">
@@ -3693,7 +3878,7 @@
         <div class="card-face card-front">
           <div class="card-top">
             <span class="due-tag">${escapeHtml(tag)}</span>
-            <button class="easy-btn" data-action="easy" data-qid="${item.qid}">标记为太简单</button>
+            ${item.retry ? "" : `<button class="easy-btn" data-action="easy" data-qid="${item.qid}">标记为太简单</button>`}
           </div>
           <div class="front-main">
             <div class="word-main">${escapeHtml(word.word)}</div>
@@ -3710,7 +3895,7 @@
         <div class="card-face card-back">
           <div class="card-top">
             <span class="due-tag">${escapeHtml(tag)}</span>
-            <button class="easy-btn" data-action="easy" data-qid="${item.qid}">标记为太简单</button>
+            ${item.retry ? "" : `<button class="easy-btn" data-action="easy" data-qid="${item.qid}">标记为太简单</button>`}
           </div>
           <div class="back-main">
             <div class="word-small-row">
@@ -3735,10 +3920,11 @@
     const t = state2.today;
     const s2 = state2.settings;
     return `
-  <div class="stats-bar">
+  <div class="stats-bar${canUndo(state2) ? " has-undo" : ""}">
     <div class="stat-cell"><span>今日复习</span><b>${t.doneReview}/${fmtTotal(t, "review", s2)}</b></div>
     <div class="stat-cell"><span>今日新词</span><b>${t.doneNew}/${fmtTotal(t, "new", s2)}</b></div>
     <div class="stat-cell"><span>学习时间</span><b id="stat-time">${Math.floor((t.seconds || 0) / 60)} min</b></div>
+    ${canUndo(state2) ? '<button class="undo-btn" type="button" data-action="undo-answer" aria-label="撤销上次作答">撤销</button>' : ""}
     <button class="stat-cell stat-reset" type="button" data-action="open-restart" aria-label="重新开始学习"><span>重新开始</span><b>${icon("restart")}</b></button>
   </div>`;
   }
@@ -3814,7 +4000,7 @@
   function renderGroupSummary(state2, ui2, group) {
     const words = groupWordIds(state2.today, group).map((id) => state2.words.find((w) => w.id === id)).filter(Boolean);
     const hasNext = (state2.today.queue || []).some(
-      (it) => it && !it.done && Number.isFinite(it.group) && it.group > group
+      (it) => it && !it.done && Number.isFinite(it.group) && it.group > group && !it.verify
     );
     const masked = !!ui2.summaryMasked;
     const rows = words.map((w) => {
@@ -3837,9 +4023,10 @@
         <button class="summary-mask-btn" data-action="toggle-summary-mask">${masked ? "显示释义" : "遮挡设置"}</button>
       </div>
     </div>
+    ${canUndo(state2) ? '<button class="undo-btn" type="button" data-action="undo-answer">撤销上次作答</button>' : ""}
     <div class="summary-list">${rows}</div>
     <div class="summary-footer">
-      <button class="btn-primary full summary-next" data-action="next-group">${hasNext ? "下一组" : "完成学习"}</button>
+      <button class="btn-primary full summary-next" data-action="next-group">${hasNext ? "下一组" : state2.today.queue.some((it) => it.verify && !it.done) ? "继续复测" : "完成学习"}</button>
     </div>
   </div>`;
   }
@@ -3865,7 +4052,7 @@
       if (holdWord) {
         return `<div class="learn-page">${learnStatsBar(state2)}${holdCard(state2, holdWord)}
         <button class="btn-primary full next-card-btn" data-action="next-card">下一个</button>
-        <p class="reveal-tip">已经记到本组最后，稍后会再出现，直到你认识它</p>
+        <p class="reveal-tip">本组末尾再学，答对后约 10 分钟复测，跨日则明天复习</p>
         ${swipeHint(ui2)}
       </div>`;
       }
@@ -3891,12 +4078,12 @@
       <div class="state-card">
         <div class="state-emoji">⏳</div>
         <h2>稍等片刻再来</h2>
-        <p>还有 <b>${pending.length}</b> 个“不认识”的单词将在<br><b id="wait-countdown" class="countdown">${fmtCountdown((nextAt || now) - now)}</b> 后重新出现</p>
+        <p>还有 <b>${pending.length}</b> 个词待复测，下一次将在<br><b id="wait-countdown" class="countdown">${fmtCountdown((nextAt || now) - now)}</b> 后重新出现</p>
         <div class="state-actions col">
-          <button class="btn-soft" data-action="drop-retries">今天先到这里</button>
+          <button class="btn-soft" data-action="drop-retries">跳过本次复测，明天复习</button>
           <button class="btn-ghost" data-action="nav" data-screen="decks">去词库管理</button>
         </div>
-        <p class="tiny">也可以先离开，稍后回到学习页继续</p>
+        <p class="tiny">可以先离开，稍后回到学习页继续</p>
       </div>`;
       } else if (!deck || deckStatusCounts(state2, deck.id).total === 0) {
         body = `
@@ -4480,8 +4667,35 @@ ability	/əˈbɪləti/	n. 能力；才能
     history: [],
     peek: null
   };
-  function boot() {
-    state = loadState();
+  var snapshots;
+  var saveTicket = 0;
+  var beforeAnswer = null;
+  var restoring = false;
+  async function saveState(current, catalogChanged = true) {
+    if (restoring) return false;
+    const ticket = ++saveTicket;
+    const warning = document.getElementById("save-warning");
+    try {
+      await snapshots.save(current, catalogChanged);
+      if (ticket === saveTicket) warning.hidden = true;
+      return true;
+    } catch (error) {
+      console.error("保存失败", error);
+      if (ticket === saveTicket) warning.hidden = false;
+      return false;
+    }
+  }
+  async function boot() {
+    let loaded;
+    try {
+      snapshots = await openSnapshots();
+      loaded = await snapshots.load();
+    } catch (error) {
+      showRecovery({ error });
+      return;
+    }
+    if (loaded.error) return showRecovery(loaded, snapshots);
+    state = loaded.state;
     if (!state) {
       state = createDefaultState();
       seedSampleDeck(state, sample_deck_default);
@@ -4523,7 +4737,7 @@ ability	/əˈbɪləti/	n. 能力；才能
   }
   function syncCurrentItem(now) {
     if (ui.screen !== "learn") return null;
-    const item = pickNextItem(state.today, now);
+    const item = pickNextItem(state.today, now, ui.currentQid);
     if (item && item.qid !== ui.currentQid) {
       ui.currentQid = item.qid;
       if (!ui.hold) {
@@ -4563,7 +4777,7 @@ ability	/əˈbɪləti/	n. 能力；才能
       ui.hold = null;
     }
     const view = document.getElementById("view");
-    const item = ui.screen === "learn" ? pickNextItem(state.today, now) : null;
+    const item = ui.screen === "learn" ? pickNextItem(state.today, now, ui.currentQid) : null;
     if (ui.screen === "learn") {
       if (ui.hold) ensureWordDetails(ui.hold.wordId);
       else if (state.today.summaryGroup == null && item) ensureWordDetails(item.wordId);
@@ -4614,7 +4828,7 @@ ability	/əˈbɪləti/	n. 能力；才能
     }, 60);
   }
   function tick() {
-    if (!state) return;
+    if (!state || restoring) return;
     const now = appNow();
     if (!state.today || state.today.date !== dayStr(now)) {
       const prev = state.today ? state.today.date : null;
@@ -4628,8 +4842,8 @@ ability	/əˈbɪləti/	n. 能力；才能
       render();
       return;
     }
-    if (ui.screen === "learn" && document.visibilityState === "visible") {
-      const item = pickNextItem(state.today, now);
+    if (ui.screen === "learn" && document.visibilityState === "visible" && state.today.summaryGroup == null && !ui.hold && !ui.modal) {
+      const item = pickNextItem(state.today, now, ui.currentQid);
       if (item) {
         if (ui.currentQid !== item.qid) {
           ui.currentQid = item.qid;
@@ -4640,7 +4854,7 @@ ability	/əˈbɪləti/	n. 能力；才能
         addSeconds(state, now, 1);
         const timeEl = document.getElementById("stat-time");
         if (timeEl) timeEl.textContent = `${Math.floor((state.today.seconds || 0) / 60)} min`;
-        if (state.today.seconds % 15 === 0) saveState(state);
+        if (state.today.seconds % 15 === 0) saveState(state, false);
       } else {
         const waitEl = document.getElementById("wait-countdown");
         if (waitEl) {
@@ -4658,7 +4872,11 @@ ability	/əˈbɪləti/	n. 能力；才能
     }
   }
   function onVisibility() {
-    if (!state || document.visibilityState !== "visible") return;
+    if (!state) return;
+    if (document.visibilityState !== "visible") {
+      saveState(state, false);
+      return;
+    }
     const now = appNow();
     const prev = state.today ? state.today.date : null;
     ensureToday(state, now);
@@ -4723,8 +4941,9 @@ ability	/əˈbɪləti/	n. 能力；才能
       showToast(res.error || "操作失败");
       return;
     }
-    maybeMarkGroupSummary(res.item && res.item.group);
-    saveState(state);
+    beforeAnswer = { history: ui.history.slice(), qid: res.item.qid };
+    if (!res.item.verify) maybeMarkGroupSummary(res.item.group);
+    saveState(state, false);
     if (action === "easy" && res.word) showToast(`「${res.word.word}」已标记为太简单，之后会降低复习频率`);
     pushHistory(res.item && res.item.wordId);
     ui.currentQid = null;
@@ -4746,7 +4965,8 @@ ability	/əˈbɪləti/	n. 能力；才能
         showToast(res.error || "操作失败");
         return;
       }
-      saveState(state);
+      beforeAnswer = { history: ui.history.slice(), qid: res.item.qid };
+      saveState(state, false);
       ui.hold = { wordId: res.item.wordId, group: res.item.group };
       ui.currentQid = null;
       ui.flipped = false;
@@ -4771,7 +4991,7 @@ ability	/əˈbɪləti/	n. 能力；才能
       pushHistory(hold.wordId);
       maybeMarkGroupSummary(hold.group);
     }
-    saveState(state);
+    saveState(state, false);
     ui.currentQid = null;
     render();
   }
@@ -5297,7 +5517,7 @@ ability	/əˈbɪləti/	n. 能力；才能
       showToast("解析失败：" + e.message, 3500);
     }
   }
-  function applyBackupData(data) {
+  async function applyBackupData(data) {
     let ns;
     try {
       ns = restoreFromBackup(data);
@@ -5306,11 +5526,20 @@ ability	/əˈbɪləti/	n. 能力；才能
       return;
     }
     if (!window.confirm("恢复备份会覆盖当前全部词库、学习进度和设置，确定继续吗？")) return;
+    const now = Date.now() + ns.settings.shiftDays * DAY_MS;
+    ensureToday(ns, now);
+    rebuildQueue(ns, now);
+    restoring = true;
+    try {
+      await snapshots.save(ns);
+    } catch {
+      showToast("恢复失败，原数据已保留，请检查存储空间");
+      return;
+    } finally {
+      restoring = false;
+    }
     state = ns;
-    const now = appNow();
-    ensureToday(state, now);
-    rebuildQueue(state, now);
-    saveState(state);
+    document.getElementById("save-warning").hidden = true;
     ui.modal = null;
     ui.screen = "learn";
     ui.currentQid = null;
@@ -5498,6 +5727,28 @@ ability	/əˈbɪləti/	n. 能力；才能
       case "deck-export":
         handleExportDeck(actionEl.dataset.deckId || state.settings.activeDeckId);
         break;
+      case "retry-save":
+        saveState(state).then((ok) => {
+          if (ok) showToast("已保存");
+        });
+        break;
+      case "emergency-export":
+        handleExportBackup();
+        break;
+      case "undo-answer":
+        if (!undoAnswer(state, now)) {
+          showToast("已无法撤销这次作答");
+          render();
+          break;
+        }
+        ui.history = beforeAnswer.history;
+        ui.currentQid = beforeAnswer.qid;
+        ui.peek = ui.hold = ui.reveal = null;
+        ui.flipped = false;
+        saveState(state, false);
+        render();
+        showToast("已撤销上次作答");
+        break;
       case "answer":
         handleAnswer(actionEl.dataset.value, actionEl.dataset.qid);
         break;
@@ -5509,7 +5760,7 @@ ability	/əˈbɪləti/	n. 能力；才能
         break;
       case "next-group":
         state.today.summaryGroup = null;
-        saveState(state);
+        saveState(state, false);
         ui.currentQid = null;
         ui.flipped = false;
         ui.reveal = null;
@@ -5771,7 +6022,7 @@ ability	/əˈbɪləti/	n. 能力；才能
     }
   }
   document.addEventListener("click", (e) => {
-    if (!state) return;
+    if (!state || restoring) return;
     const actionEl = e.target.closest ? e.target.closest("[data-action]") : null;
     if (actionEl) {
       handleAction(actionEl, e);

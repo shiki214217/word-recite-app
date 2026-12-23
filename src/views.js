@@ -1,6 +1,6 @@
 // 各页面 HTML 渲染（纯函数，输入 state/ui/ctx，输出字符串）
 import { DAY_MS, startOfDay, wordStatus } from './srs.js';
-import { activeDeckWords, deckStatusCounts, forecast7, nextRetryAt, pendingItems } from './queue.js';
+import { canUndo, activeDeckWords, deckStatusCounts, forecast7, nextRetryAt, pendingItems } from './queue.js';
 import { escapeHtml, icon, STATUS_LABEL, fmtCountdown } from './dom.js';
 import { activeDeck } from './store.js';
 import { FIELDS, FIELD_LABELS } from './importer.js';
@@ -40,7 +40,7 @@ function learnCard(state, item, now, flipped) {
   const word = state.words.find((w) => w.id === item.wordId);
   if (!word) return '';
   const p = state.progress[word.id];
-  const tag = item.retry ? '重测' : item.type === 'new' ? '新词' : relativeTag(p, now);
+  const tag = item.verify ? '延迟复测' : item.retry ? '组内重学' : item.type === 'new' ? '新词' : relativeTag(p, now);
   const meaning = word.meaning || '（暂无释义，可在词库中补全）';
   return `
   <div class="card-stage">
@@ -49,7 +49,7 @@ function learnCard(state, item, now, flipped) {
         <div class="card-face card-front">
           <div class="card-top">
             <span class="due-tag">${escapeHtml(tag)}</span>
-            <button class="easy-btn" data-action="easy" data-qid="${item.qid}">标记为太简单</button>
+            ${item.retry ? '' : `<button class="easy-btn" data-action="easy" data-qid="${item.qid}">标记为太简单</button>`}
           </div>
           <div class="front-main">
             <div class="word-main">${escapeHtml(word.word)}</div>
@@ -66,7 +66,7 @@ function learnCard(state, item, now, flipped) {
         <div class="card-face card-back">
           <div class="card-top">
             <span class="due-tag">${escapeHtml(tag)}</span>
-            <button class="easy-btn" data-action="easy" data-qid="${item.qid}">标记为太简单</button>
+            ${item.retry ? '' : `<button class="easy-btn" data-action="easy" data-qid="${item.qid}">标记为太简单</button>`}
           </div>
           <div class="back-main">
             <div class="word-small-row">
@@ -92,10 +92,11 @@ function learnStatsBar(state) {
   const t = state.today;
   const s = state.settings;
   return `
-  <div class="stats-bar">
+  <div class="stats-bar${canUndo(state) ? ' has-undo' : ''}">
     <div class="stat-cell"><span>今日复习</span><b>${t.doneReview}/${fmtTotal(t, 'review', s)}</b></div>
     <div class="stat-cell"><span>今日新词</span><b>${t.doneNew}/${fmtTotal(t, 'new', s)}</b></div>
     <div class="stat-cell"><span>学习时间</span><b id="stat-time">${Math.floor((t.seconds || 0) / 60)} min</b></div>
+    ${canUndo(state) ? '<button class="undo-btn" type="button" data-action="undo-answer" aria-label="撤销上次作答">撤销</button>' : ''}
     <button class="stat-cell stat-reset" type="button" data-action="open-restart" aria-label="重新开始学习"><span>重新开始</span><b>${icon('restart')}</b></button>
   </div>`;
 }
@@ -183,7 +184,7 @@ function renderGroupSummary(state, ui, group) {
     .map((id) => state.words.find((w) => w.id === id))
     .filter(Boolean);
   const hasNext = (state.today.queue || []).some(
-    (it) => it && !it.done && Number.isFinite(it.group) && it.group > group,
+    (it) => it && !it.done && Number.isFinite(it.group) && it.group > group && !it.verify,
   );
   const masked = !!ui.summaryMasked;
   const rows = words
@@ -208,9 +209,10 @@ function renderGroupSummary(state, ui, group) {
         <button class="summary-mask-btn" data-action="toggle-summary-mask">${masked ? '显示释义' : '遮挡设置'}</button>
       </div>
     </div>
+    ${canUndo(state) ? '<button class="undo-btn" type="button" data-action="undo-answer">撤销上次作答</button>' : ''}
     <div class="summary-list">${rows}</div>
     <div class="summary-footer">
-      <button class="btn-primary full summary-next" data-action="next-group">${hasNext ? '下一组' : '完成学习'}</button>
+      <button class="btn-primary full summary-next" data-action="next-group">${hasNext ? '下一组' : state.today.queue.some(it => it.verify && !it.done) ? '继续复测' : '完成学习'}</button>
     </div>
   </div>`;
 }
@@ -241,7 +243,7 @@ export function renderLearn(state, ui, ctx) {
     if (holdWord) {
       return `<div class="learn-page">${learnStatsBar(state)}${holdCard(state, holdWord)}
         <button class="btn-primary full next-card-btn" data-action="next-card">下一个</button>
-        <p class="reveal-tip">已经记到本组最后，稍后会再出现，直到你认识它</p>
+        <p class="reveal-tip">本组末尾再学，答对后约 10 分钟复测，跨日则明天复习</p>
         ${swipeHint(ui)}
       </div>`;
     }
@@ -273,12 +275,12 @@ export function renderLearn(state, ui, ctx) {
       <div class="state-card">
         <div class="state-emoji">⏳</div>
         <h2>稍等片刻再来</h2>
-        <p>还有 <b>${pending.length}</b> 个“不认识”的单词将在<br><b id="wait-countdown" class="countdown">${fmtCountdown((nextAt || now) - now)}</b> 后重新出现</p>
+        <p>还有 <b>${pending.length}</b> 个词待复测，下一次将在<br><b id="wait-countdown" class="countdown">${fmtCountdown((nextAt || now) - now)}</b> 后重新出现</p>
         <div class="state-actions col">
-          <button class="btn-soft" data-action="drop-retries">今天先到这里</button>
+          <button class="btn-soft" data-action="drop-retries">跳过本次复测，明天复习</button>
           <button class="btn-ghost" data-action="nav" data-screen="decks">去词库管理</button>
         </div>
-        <p class="tiny">也可以先离开，稍后回到学习页继续</p>
+        <p class="tiny">可以先离开，稍后回到学习页继续</p>
       </div>`;
     } else if (!deck || deckStatusCounts(state, deck.id).total === 0) {
       body = `

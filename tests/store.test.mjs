@@ -17,6 +17,7 @@ import {
   importDeck,
   isDeckShareObject,
   normalizeState,
+  readSnapshot,
   restoreFromBackup,
   seedSampleDeck,
   syncSampleDeck,
@@ -350,4 +351,16 @@ test('normalizeState：旧版存档没有快照时按今日队列补齐（新词
   assert.equal(state.today.progressBefore.w2.due, new Date('2026-12-16T00:00:00').getTime() - 1000);
   assert.equal(state.today.statsBefore.totalAnswered, 3, '按今日已作答项扣减累计作答');
   assert.equal(state.today.statsBefore.streakDays, 2);
+});
+
+test('读取本机快照时拒绝损坏、重复、缺失和高版本数据', () => {
+  const s = createDefaultState();
+  const deck = createDeck(s, 'A');
+  const {word} = addWord(s, deck.id, {word:'hello'});
+  assert.equal(readSnapshot(JSON.stringify(s)).words[0].word, 'hello');
+  for (const raw of ['{broken', '{}', {...s,version:999}, {...s,progress:{[word.id]:null}},
+    {...s,decks:[]}, {...s,words:[word,word]}]) {
+    assert.throws(() => readSnapshot(raw));
+  }
+  assert.throws(() => restoreFromBackup({...s,decks:[]}));
 });

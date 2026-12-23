@@ -9,6 +9,7 @@ import {
   addSeconds,
   advanceReviews,
   answerCard,
+  undoAnswer,
   dropPendingRetries,
   ensureToday,
   groupComplete,
@@ -30,11 +31,8 @@ import {
   exportDeckText,
   findWordByText,
   importDeck,
-  loadState,
-  normalizeState,
   renameDeck,
   restoreFromBackup,
-  saveState,
   seedSampleDeck,
   syncSampleDeck,
   updateWord,
@@ -58,6 +56,8 @@ import {
 import { fmtCountdown, showToast } from './dom.js';
 import { swipeIntent } from './gestures.js';
 import { resolveTheme } from './theme.js';
+import { openSnapshots } from './persistence.js';
+import { showRecovery } from './recovery.js';
 import * as views from './views.js';
 
 let state = null;
@@ -111,8 +111,37 @@ const ui = {
 
 /* ============================== 初始化与渲染 ============================== */
 
-function boot() {
-  state = loadState();
+let snapshots;
+let saveTicket = 0;
+let beforeAnswer = null;
+let restoring = false;
+
+async function saveState(current, catalogChanged = true) {
+  if (restoring) return false;
+  const ticket = ++saveTicket;
+  const warning = document.getElementById('save-warning');
+  try {
+    await snapshots.save(current, catalogChanged);
+    if (ticket === saveTicket) warning.hidden = true;
+    return true;
+  } catch (error) {
+    console.error('保存失败', error);
+    if (ticket === saveTicket) warning.hidden = false;
+    return false;
+  }
+}
+
+async function boot() {
+  let loaded;
+  try {
+    snapshots = await openSnapshots();
+    loaded = await snapshots.load();
+  } catch (error) {
+    showRecovery({ error });
+    return;
+  }
+  if (loaded.error) return showRecovery(loaded, snapshots);
+  state = loaded.state;
   if (!state) {
     state = createDefaultState();
     seedSampleDeck(state, sampleDeck);
@@ -160,7 +189,7 @@ function applyTheme() {
 
 function syncCurrentItem(now) {
   if (ui.screen !== 'learn') return null;
-  const item = pickNextItem(state.today, now);
+  const item = pickNextItem(state.today, now, ui.currentQid);
   if (item && item.qid !== ui.currentQid) {
     ui.currentQid = item.qid;
     if (!ui.hold) {
@@ -203,7 +232,7 @@ function render(force = false) {
     ui.hold = null;
   }
   const view = document.getElementById('view');
-  const item = ui.screen === 'learn' ? pickNextItem(state.today, now) : null;
+  const item = ui.screen === 'learn' ? pickNextItem(state.today, now, ui.currentQid) : null;
   if (ui.screen === 'learn') {
     if (ui.hold) ensureWordDetails(ui.hold.wordId);
     else if (state.today.summaryGroup == null && item) ensureWordDetails(item.wordId);
@@ -257,7 +286,7 @@ function focusLater(id, select = false) {
 }
 
 function tick() {
-  if (!state) return;
+  if (!state || restoring) return;
   const now = appNow();
   if (!state.today || state.today.date !== dayStr(now)) {
     const prev = state.today ? state.today.date : null;
@@ -271,8 +300,8 @@ function tick() {
     render();
     return;
   }
-  if (ui.screen === 'learn' && document.visibilityState === 'visible') {
-    const item = pickNextItem(state.today, now);
+  if (ui.screen === 'learn' && document.visibilityState === 'visible' && state.today.summaryGroup == null && !ui.hold && !ui.modal) {
+    const item = pickNextItem(state.today, now, ui.currentQid);
     if (item) {
       if (ui.currentQid !== item.qid) {
         ui.currentQid = item.qid;
@@ -283,7 +312,7 @@ function tick() {
       addSeconds(state, now, 1);
       const timeEl = document.getElementById('stat-time');
       if (timeEl) timeEl.textContent = `${Math.floor((state.today.seconds || 0) / 60)} min`;
-      if (state.today.seconds % 15 === 0) saveState(state);
+      if (state.today.seconds % 15 === 0) saveState(state, false);
     } else {
       const waitEl = document.getElementById('wait-countdown');
       if (waitEl) {
@@ -302,7 +331,11 @@ function tick() {
 }
 
 function onVisibility() {
-  if (!state || document.visibilityState !== 'visible') return;
+  if (!state) return;
+  if (document.visibilityState !== 'visible') {
+    saveState(state, false);
+    return;
+  }
   const now = appNow();
   const prev = state.today ? state.today.date : null;
   ensureToday(state, now);
@@ -380,8 +413,9 @@ function finishAnswer(action, qid) {
     showToast(res.error || '操作失败');
     return;
   }
-  maybeMarkGroupSummary(res.item && res.item.group);
-  saveState(state);
+  beforeAnswer = { history: ui.history.slice(), qid: res.item.qid };
+  if (!res.item.verify) maybeMarkGroupSummary(res.item.group);
+  saveState(state, false);
   if (action === 'easy' && res.word) showToast(`「${res.word.word}」已标记为太简单，之后会降低复习频率`);
   pushHistory(res.item && res.item.wordId);
   ui.currentQid = null;
@@ -407,7 +441,8 @@ function handleAnswer(action, qid) {
       showToast(res.error || '操作失败');
       return;
     }
-    saveState(state);
+    beforeAnswer = { history: ui.history.slice(), qid: res.item.qid };
+    saveState(state, false);
     ui.hold = { wordId: res.item.wordId, group: res.item.group };
     ui.currentQid = null;
     ui.flipped = false;
@@ -433,7 +468,7 @@ function handleNextCard() {
     pushHistory(hold.wordId);
     maybeMarkGroupSummary(hold.group);
   }
-  saveState(state);
+  saveState(state, false);
   ui.currentQid = null;
   render();
 }
@@ -1010,7 +1045,7 @@ async function handleImportFile(file) {
   }
 }
 
-function applyBackupData(data) {
+async function applyBackupData(data) {
   let ns;
   try {
     ns = restoreFromBackup(data);
@@ -1019,11 +1054,20 @@ function applyBackupData(data) {
     return;
   }
   if (!window.confirm('恢复备份会覆盖当前全部词库、学习进度和设置，确定继续吗？')) return;
+  const now = Date.now() + ns.settings.shiftDays * DAY_MS;
+  ensureToday(ns, now);
+  rebuildQueue(ns, now);
+  restoring = true;
+  try {
+    await snapshots.save(ns);
+  } catch {
+    showToast('恢复失败，原数据已保留，请检查存储空间');
+    return;
+  } finally {
+    restoring = false;
+  }
   state = ns;
-  const now = appNow();
-  ensureToday(state, now);
-  rebuildQueue(state, now);
-  saveState(state);
+  document.getElementById('save-warning').hidden = true;
   ui.modal = null;
   ui.screen = 'learn';
   ui.currentQid = null;
@@ -1223,6 +1267,26 @@ function handleAction(actionEl, e) {
     case 'deck-export':
       handleExportDeck(actionEl.dataset.deckId || state.settings.activeDeckId);
       break;
+    case 'retry-save':
+      saveState(state).then(ok => { if (ok) showToast('已保存'); });
+      break;
+    case 'emergency-export':
+      handleExportBackup();
+      break;
+    case 'undo-answer':
+      if (!undoAnswer(state, now)) {
+        showToast('已无法撤销这次作答');
+        render();
+        break;
+      }
+      ui.history = beforeAnswer.history;
+      ui.currentQid = beforeAnswer.qid;
+      ui.peek = ui.hold = ui.reveal = null;
+      ui.flipped = false;
+      saveState(state, false);
+      render();
+      showToast('已撤销上次作答');
+      break;
     case 'answer':
       handleAnswer(actionEl.dataset.value, actionEl.dataset.qid);
       break;
@@ -1234,7 +1298,7 @@ function handleAction(actionEl, e) {
       break;
     case 'next-group':
       state.today.summaryGroup = null;
-      saveState(state);
+      saveState(state, false);
       ui.currentQid = null;
       ui.flipped = false;
       ui.reveal = null;
@@ -1497,7 +1561,7 @@ function handleAction(actionEl, e) {
 }
 
 document.addEventListener('click', (e) => {
-  if (!state) return;
+  if (!state || restoring) return;
   const actionEl = e.target.closest ? e.target.closest('[data-action]') : null;
   if (actionEl) {
     handleAction(actionEl, e);

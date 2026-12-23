@@ -4,7 +4,7 @@ import { DAY_MS, MIN_RETRY_MS, startOfDay } from '../src/srs.js';
 import {
   advanceStudyDay,
   advanceReviews,
-  answerCard,
+  answerCard, undoAnswer,
   deckStatusCounts,
   dropPendingRetries,
   ensureToday,
@@ -21,7 +21,7 @@ import {
   shuffleWithSeed,
   startExtraRound,
 } from '../src/queue.js';
-import { addWord, createDeck, createDefaultState } from '../src/store.js';
+import { normalizeState, addWord, createDeck, createDefaultState } from '../src/store.js';
 
 const base = new Date(2026, 11, 16, 10, 0, 0).getTime();
 
@@ -250,7 +250,8 @@ test('重试卡再次答错会继续排到后面，直到认识为止', () => {
   assert.equal(tr2.retry, true);
   const res = answerCard(state, tr2.qid, 'know', base + 2000);
   assert.equal(res.ok, true);
-  assert.equal(state.today.queue.filter((it) => !it.done).length, 0);
+  assert.equal(pickNextItem(state.today, base + 3000), null);
+  assert.equal(nextRetryAt(state.today), base + 2000 + MIN_RETRY_MS);
   assert.equal(state.progress[t0.wordId].interval, 1);
 });
 
@@ -605,4 +606,112 @@ test('标记为太简单：词库统计包含太简单单词，作答记录 easy
   assert.equal(counts.easy, 1);
   assert.equal(counts.new, 2);
   assert.equal(counts.learning + counts.mastered, 1);
+});
+
+test('切到空库再重启：保留组末重学、延迟复测与每日额度', () => {
+  let s = makeState({ words: 1 });
+  const a = s.settings.activeDeckId, b = createDeck(s, 'B').id;
+  const first = pickNextItem(s.today, base);
+  answerCard(s, first.qid, 'unknown', base);
+  function roundTrip() {
+    s.settings.activeDeckId = b;
+    rebuildQueue(s, base);
+    assert.equal(s.today.queue.length, 0);
+    s = normalizeState(JSON.parse(JSON.stringify(s)));
+    s.settings.activeDeckId = a;
+    rebuildQueue(s, base);
+    assert.equal(s.today.queue.length, 1);
+  }
+  roundTrip();
+  const retry = pickNextItem(s.today, base);
+  assert.equal(retry.wordId, first.wordId);
+  answerCard(s, retry.qid, 'know', base);
+  roundTrip();
+  const due = base + MIN_RETRY_MS;
+  assert.equal(pickNextItem(s.today, due-1), null);
+  const verify = pickNextItem(s.today, due);
+  assert.ok(verify.verify);
+  assert.equal(answerCard(s, verify.qid, 'know', due-1).ok, false);
+  answerCard(s, verify.qid, 'know', due);
+  assert.equal(s.progress[first.wordId].interval, 1);
+  assert.equal(s.today.doneNew, 1);
+  assert.equal(s.today.doneReview, 0);
+  assert.equal(pickNextItem(s.today, due), null);
+  assert.ok(undoAnswer(s, due));
+  assert.equal(pickNextItem(s.today, due).qid, verify.qid);
+  answerCard(s, verify.qid, 'unknown', due);
+  assert.ok(pickNextItem(s.today, due).retry);
+});
+
+for (const action of ['know','easy','unknown']) {
+  test('单步撤销完整还原 ' + action, () => {
+    const s = makeState();
+    const before = structuredClone(s);
+    answerCard(s, s.today.queue[0].qid, action, base);
+    s.today.summaryGroup = 0;
+    assert.ok(undoAnswer(s, base));
+    assert.deepEqual(s, before);
+    assert.equal(undoAnswer(s, base), false);
+  });
+}
+
+test('撤销重学会移除复测，重排和跨日后不能撤销', () => {
+  const s = makeState({words:1});
+  answerCard(s, s.today.queue[0].qid, 'unknown', base);
+  const before = structuredClone(s);
+  const retry = pickNextItem(s.today, base);
+  answerCard(s, retry.qid, 'know', base);
+  assert.ok(undoAnswer(s, base));
+  assert.deepEqual(s, before);
+  answerCard(s, retry.qid, 'know', base);
+  assert.equal(undoAnswer(s, base + DAY_MS), false);
+  rebuildQueue(s, base);
+  assert.equal(undoAnswer(s, base), false);
+});
+
+test('长队列：已到期的复测在当前卡答完后优先出现', () => {
+  const s = makeState({ words: 5 });
+  s.settings.groupSize = 1;
+  rebuildQueue(s, base);
+  const first = pickNextItem(s.today, base);
+  answerCard(s, first.qid, 'unknown', base);
+  answerCard(s, pickNextItem(s.today, base).qid, 'know', base);
+  const current = pickNextItem(s.today, base);
+  const later = base + MIN_RETRY_MS;
+  assert.equal(pickNextItem(s.today, later, current.qid), current);
+  answerCard(s, current.qid, 'know', later);
+  const check = pickNextItem(s.today, later);
+  assert.equal(check.wordId, first.wordId);
+  assert.equal(check.verify, true);
+  answerCard(s, check.qid, 'know', later);
+  assert.equal(pickNextItem(s.today, later).type, 'new');
+});
+
+test('连续组内答错只记一次遗忘，临近午夜转入次日复习', () => {
+  const s = makeState({words:1});
+  const now = startOfDay(base) + DAY_MS - 60000;
+  const id = s.words[0].id;
+  for (const action of ['unknown', 'unknown', 'know']) {
+    answerCard(s, pickNextItem(s.today, now).qid, action, now);
+  }
+  assert.equal(s.progress[id].lapses, 1);
+  assert.equal(nextRetryAt(s.today), null);
+  rebuildQueue(s, now + 60000);
+  assert.equal(pickNextItem(s.today, now + 60000).wordId, id);
+});
+
+test('撤销保留额外学习时长与收藏，复习词进度完整还原', () => {
+  const s = makeState({words:1});
+  answerCard(s, s.today.queue[0].qid, 'know', base);
+  const tomorrow = base + DAY_MS;
+  rebuildQueue(s, tomorrow);
+  const prev = structuredClone(s.progress);
+  answerCard(s, s.today.queue[0].qid, 'unknown', tomorrow);
+  s.today.seconds = 20;
+  s.words[0].starred = true;
+  assert.ok(undoAnswer(s, tomorrow));
+  assert.deepEqual(s.progress, prev);
+  assert.equal(s.today.seconds, 20);
+  assert.ok(s.words[0].starred);
+  assert.equal(s.today.doneReview, 0);
 });
