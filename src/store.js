@@ -1,6 +1,15 @@
 // 本地状态、词库/单词增删改、备份导出与恢复
 import { EASE_DEFAULT, MIN_RETRY_MS, dayStr, newProgress, startOfDay } from './srs.js';
+import translations from './example-zh.json' with { type: 'json' };
 import { freshToday, makeItem } from './queue.js';
+
+// 译文按完整原句索引，旧版存档无须重写。自定义译文优先。
+export function exampleZh(word) {
+  const en = String(word.example || '').trim();
+  if (!en) return '';
+  const custom = String(word.exampleZh || '').trim();
+  return custom || (Object.hasOwn(translations, en) ? translations[en] : '');
+}
 
 export const STORAGE_KEY = 'wordReciter.v1';
 export const BACKUP_APP = 'word-reciter';
@@ -66,6 +75,7 @@ export function seedSampleDeck(state, sample) {
       phonetic: String(w.phonetic || '').trim(),
       meaning: String(w.meaning || '').trim(),
       example: String(w.example || '').trim(),
+      ...(w.exampleZh ? { exampleZh: String(w.exampleZh).trim() } : {}),
       forms: String(w.forms || '').trim(),
       synonyms: String(w.synonyms || '').trim(),
       starred: false,
@@ -109,6 +119,7 @@ export function syncSampleDeck(state, sample) {
       phonetic: String(w.phonetic || '').trim(),
       meaning: String(w.meaning || '').trim(),
       example: String(w.example || '').trim(),
+      ...(w.exampleZh ? { exampleZh: String(w.exampleZh).trim() } : {}),
       forms: String(w.forms || '').trim(),
       synonyms: String(w.synonyms || '').trim(),
       starred: false,
@@ -142,6 +153,7 @@ export function addWord(state, deckId, fields) {
     phonetic: String(fields.phonetic || '').trim(),
     meaning: String(fields.meaning || '').trim(),
     example: String(fields.example || '').trim(),
+    exampleZh: String(fields.exampleZh || '').trim(),
     forms: String(fields.forms || '').trim(),
     synonyms: String(fields.synonyms || '').trim(),
     starred: !!fields.starred,
@@ -155,7 +167,11 @@ export function addWord(state, deckId, fields) {
 export function updateWord(state, wordId, patch) {
   const w = state.words.find((x) => x.id === wordId);
   if (!w) return null;
-  for (const k of ['word', 'phonetic', 'meaning', 'example', 'forms', 'synonyms']) {
+  if (patch.example != null && String(patch.example).trim() !== w.example &&
+      (patch.exampleZh == null || patch.exampleZh.trim() === exampleZh(w))) {
+    patch = { ...patch, exampleZh: '' };
+  }
+  for (const k of ['word', 'phonetic', 'meaning', 'example', 'exampleZh', 'forms', 'synonyms']) {
     if (patch[k] != null) w[k] = String(patch[k]).trim();
   }
   if (patch.starred != null) w.starred = !!patch.starred;
@@ -214,6 +230,7 @@ export function importDeck(state, name, words) {
       phonetic: String(w.phonetic || '').trim(),
       meaning: String(w.meaning || '').trim(),
       example: String(w.example || '').trim(),
+      ...(w.exampleZh ? { exampleZh: String(w.exampleZh).trim() } : {}),
       forms: String(w.forms || '').trim(),
       synonyms: String(w.synonyms || '').trim(),
       starred: !!w.starred,
@@ -239,6 +256,7 @@ export function buildDeckExport(state, deckId, now = Date.now()) {
       phonetic: String(w.phonetic || '').trim(),
       meaning: String(w.meaning || '').trim(),
       example: String(w.example || '').trim(),
+      ...(exampleZh(w) ? { exampleZh: exampleZh(w) } : {}),
       forms: String(w.forms || '').trim(),
       synonyms: String(w.synonyms || '').trim(),
     }))
@@ -302,6 +320,7 @@ export function normalizeState(raw) {
       phonetic: String(w.phonetic || '').trim(),
       meaning: String(w.meaning || '').trim(),
       example: String(w.example || '').trim(),
+      ...(w.exampleZh ? { exampleZh: String(w.exampleZh).trim() } : {}),
       forms: String(w.forms || '').trim(),
       synonyms: String(w.synonyms || '').trim(),
       starred: !!w.starred,

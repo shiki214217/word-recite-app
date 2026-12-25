@@ -124,6 +124,8 @@ async function main() {
   if (fs.existsSync(outFile)) {
     try { examples = JSON.parse(fs.readFileSync(outFile, 'utf8')); } catch { examples = {}; }
   }
+  const zhFile = path.resolve(root, opt('--zh-out', 'src/example-zh.json'));
+  const zh = fs.existsSync(zhFile) ? JSON.parse(fs.readFileSync(zhFile, 'utf8')) : {};
   const words = data.words || [];
   let targets = words.filter((w) => w && w.word);
   if (limit > 0) targets = targets.slice(0, limit);
@@ -135,17 +137,21 @@ async function main() {
   const save = () => {
     fs.mkdirSync(path.dirname(outFile), { recursive: true });
     fs.writeFileSync(outFile, JSON.stringify(examples), 'utf8');
+    fs.writeFileSync(zhFile, JSON.stringify(zh, null, 2) + '\n', 'utf8');
   };
   async function worker() {
     while (cursor < targets.length) {
       const w = targets[cursor++];
       const key = String(w.word).trim().toLowerCase();
       const old = String(w.example || '').trim();
-      if (!examples[key] && !old) {
+      const current = old || examples[key];
+      if (!current || (!zh[current] && !w.exampleZh)) {
         try {
           const pairs = await fetchExamples(w.word);
-          const ex = pickExample(pairs, w.meaning);
-          if (ex) { examples[key] = ex; ok++; } else { miss++; }
+          const ex = current || pickExample(pairs, w.meaning);
+          const match = pairs.map(pair => scorePair(pair, [])).find(row => row?.en === ex && row.zh);
+          if (match) zh[ex] = match.zh.replace(/<[^>]*>/g, '').trim();
+          if (ex) { examples[key] ||= ex; ok++; } else { miss++; }
         } catch (e) {
           failed++; failedWords.push(w.word);
           console.warn('[fail]', w.word, e.message);
@@ -156,6 +162,7 @@ async function main() {
       // 同步写回词库 JSON 的 example 字段
       const use = examples[key] || old || '';
       if (use && !w.example) w.example = use;
+      if (zh[w.example] && !w.exampleZh) w.exampleZh = zh[w.example];
       done++;
       if (done % 100 === 0) {
         save();

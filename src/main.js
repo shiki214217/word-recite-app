@@ -86,7 +86,7 @@ const ui = {
   starOnly: false,
   addTab: 'manual',
   manualDeckId: null,
-  manualDraft: { word: '', phonetic: '', meaning: '', example: '' },
+  manualDraft: { word: '', phonetic: '', meaning: '', example: '', exampleZh: '' },
   manualLookup: { status: '', word: '', source: '' },
   pasteText: '',
   importPreview: null,
@@ -572,13 +572,13 @@ function ensureWordDetails(wordId) {
       })
       .catch(() => {});
   }
-  if (!word.example && !exampleTried.has(key)) {
-    exampleTried.add(key);
+  if (!word.example && !exampleTried.has(wordId)) {
+    exampleTried.add(wordId);
     lookupExample(word.word, word.meaning)
       .then((ex) => {
         if (!ex) return;
         const target = state && state.words.find((w) => w.id === wordId);
-        if (!target || target.example) return;
+        if (!target || target.example || target.word.trim().toLowerCase() !== key) return;
         target.example = ex;
         saveState(state);
         if (ui.screen === 'learn') render();
@@ -852,6 +852,7 @@ function handleWordSave() {
     phonetic: document.getElementById('we-phonetic')?.value || '',
     meaning: document.getElementById('we-meaning')?.value || '',
     example: document.getElementById('we-example')?.value || '',
+    exampleZh: document.getElementById('we-example-zh')?.value || '',
     starred: !!document.getElementById('we-starred')?.checked,
   });
   saveState(state);
@@ -892,6 +893,7 @@ function updateManualDraftFromDom() {
   if (get('manual-word')) ui.manualDraft.word = get('manual-word').value;
   if (get('manual-phonetic')) ui.manualDraft.phonetic = get('manual-phonetic').value;
   if (get('manual-meaning')) ui.manualDraft.meaning = get('manual-meaning').value;
+  if (get('manual-example-zh')) ui.manualDraft.exampleZh = get('manual-example-zh').value;
   if (get('manual-example')) ui.manualDraft.example = get('manual-example').value;
 }
 
@@ -967,7 +969,7 @@ function handleManualSave() {
   saveState(state);
   clearTimeout(ui.lookupTimer);
   ui.lookupSeq += 1;
-  ui.manualDraft = { word: '', phonetic: '', meaning: '', example: '' };
+  ui.manualDraft = { word: '', phonetic: '', meaning: '', example: '', exampleZh: '' };
   ui.manualLookup = { status: '', word: '', source: '' };
   ui.manualDeckId = deckId;
   showToast(`已添加「${word}」到「${deck.name}」`);
@@ -1083,7 +1085,7 @@ async function applyBackupData(data) {
   ui.hold = null;
   ui.reveal = null;
   ui.deckLimit = 60;
-  ui.manualDraft = { word: '', phonetic: '', meaning: '', example: '' };
+  ui.manualDraft = { word: '', phonetic: '', meaning: '', example: '', exampleZh: '' };
   ui.manualLookup = { status: '', word: '', source: '' };
   render();
   showToast('已恢复备份，词库与学习进度已覆盖');
@@ -1643,6 +1645,8 @@ document.addEventListener('input', (e) => {
     ui.manualDraft.meaning = el.value;
   } else if (el.id === 'manual-example') {
     ui.manualDraft.example = el.value;
+  } else if (el.id === 'manual-example-zh') {
+    ui.manualDraft.exampleZh = el.value;
   } else if (el.id === 'paste-text') {
     ui.pasteText = el.value;
   } else if (el.id === 'import-deck-name') {

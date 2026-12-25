@@ -2,7 +2,7 @@
 import { DAY_MS, startOfDay, wordStatus } from './srs.js';
 import { canUndo, activeDeckWords, deckStatusCounts, forecast7, nextRetryAt, pendingItems } from './queue.js';
 import { escapeHtml, icon, STATUS_LABEL, fmtCountdown } from './dom.js';
-import { activeDeck } from './store.js';
+import { activeDeck, exampleZh } from './store.js';
 import { FIELDS, FIELD_LABELS } from './importer.js';
 
 function fmtTotal(today, kind, settings) {
@@ -35,6 +35,13 @@ export function renderTabbar(ui) {
 }
 
 /* ============================== 学习页 ============================== */
+
+function renderExample(word) {
+  if (!word.example) return '';
+  const zh = exampleZh(word);
+  return `<div class="example"><span class="example-tag">例句</span><span lang="en">${escapeHtml(word.example)}</span>
+    ${zh ? `<div class="example-zh" lang="zh-CN">${escapeHtml(zh)}</div>` : ''}</div>`;
+}
 
 function learnCard(state, item, now, flipped) {
   const word = state.words.find((w) => w.id === item.wordId);
@@ -79,7 +86,7 @@ function learnCard(state, item, now, flipped) {
               <div class="extra-row"><span class="extra-label">近义词</span><span class="extra-value">${escapeHtml(word.synonyms || '暂无')}</span></div>
               <div class="extra-row"><span class="extra-label">词形</span><span class="extra-value">${escapeHtml(word.forms || '暂无')}</span></div>
             </div>
-            ${word.example ? `<div class="example"><span class="example-tag">例句</span>${escapeHtml(word.example)}</div>` : ''}
+            ${renderExample(word)}
           </div>
           <div class="back-hint">点击空白处返回</div>
         </div>
@@ -123,7 +130,7 @@ function holdCard(state, word) {
               <div class="extra-row"><span class="extra-label">近义词</span><span class="extra-value">${escapeHtml(word.synonyms || '暂无')}</span></div>
               <div class="extra-row"><span class="extra-label">词形</span><span class="extra-value">${escapeHtml(word.forms || '暂无')}</span></div>
             </div>
-            ${word.example ? `<div class="example"><span class="example-tag">例句</span>${escapeHtml(word.example)}</div>` : ''}
+            ${renderExample(word)}
           </div>
         </div>
       </div>
@@ -155,7 +162,7 @@ function peekCard(word, idx, total) {
               <div class="extra-row"><span class="extra-label">近义词</span><span class="extra-value">${escapeHtml(word.synonyms || '暂无')}</span></div>
               <div class="extra-row"><span class="extra-label">词形</span><span class="extra-value">${escapeHtml(word.forms || '暂无')}</span></div>
             </div>
-            ${word.example ? `<div class="example"><span class="example-tag">例句</span>${escapeHtml(word.example)}</div>` : ''}
+            ${renderExample(word)}
           </div>
           <div class="back-hint">正在回看，不会改变学习进度</div>
         </div>
@@ -494,7 +501,7 @@ function importPreviewHtml(state, ui) {
         <thead><tr><th>单词</th><th>音标</th><th>释义</th><th>例句</th></tr></thead>
         <tbody>${rows8
           .map(
-            (w) => `<tr><td><b>${escapeHtml(w.word)}</b></td><td>${escapeHtml(w.phonetic || '—')}</td><td>${escapeHtml(w.meaning || '（待补全）')}</td><td>${escapeHtml(w.example || '—')}</td></tr>`,
+            (w) => `<tr><td><b>${escapeHtml(w.word)}</b></td><td>${escapeHtml(w.phonetic || '—')}</td><td>${escapeHtml(w.meaning || '（待补全）')}</td><td>${escapeHtml(w.example || '—')}<br>${escapeHtml(exampleZh(w))}</td></tr>`,
           )
           .join('')}</tbody>
       </table></div>`
@@ -560,6 +567,8 @@ export function renderAdd(state, ui) {
       <textarea id="manual-meaning" class="textarea" rows="3" placeholder="中文释义，留空可自动补全">${escapeHtml(draft.meaning)}</textarea>
       <label class="field-label">例句</label>
       <textarea id="manual-example" class="textarea" rows="2" placeholder="可选">${escapeHtml(draft.example)}</textarea>
+      <label class="field-label" for="manual-example-zh">例句翻译</label>
+      <textarea id="manual-example-zh" class="textarea" rows="2" placeholder="可选，填写中文译文">${escapeHtml(draft.exampleZh || '')}</textarea>
       <div class="form-actions">
         <button class="btn-primary full" data-action="manual-save">${icon('plus')} 保存并添加下一个</button>
       </div>
@@ -876,6 +885,8 @@ export function renderModal(state, ui) {
       <textarea id="we-meaning" class="textarea" rows="3">${escapeHtml(w.meaning || '')}</textarea>
       <label class="field-label">例句</label>
       <textarea id="we-example" class="textarea" rows="2">${escapeHtml(w.example || '')}</textarea>
+      <label class="field-label" for="we-example-zh">例句翻译</label>
+      <textarea id="we-example-zh" class="textarea" rows="2">${escapeHtml(exampleZh(w))}</textarea>
       <label class="check starred-check"><input type="checkbox" id="we-starred" ${w.starred ? 'checked' : ''}><span>星标收藏</span></label>
       <div class="modal-actions">
         <button class="btn-soft" data-action="close-modal">取消</button>

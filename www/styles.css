@@ -3262,3 +3262,11 @@ body {
   color: #822d18;
   border-radius: 10px;
 }
+
+.example-zh {
+  margin-top: 5px;
+  color: var(--green-deep);
+  font-size: 14px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}

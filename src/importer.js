@@ -1,13 +1,14 @@
 // 文本 / 表格 / JSON 词表解析（无 DOM 依赖，可单测）
 import { isBackupObject, isDeckShareObject, stripBom } from './store.js';
 
-export const FIELDS = ['word', 'phonetic', 'meaning', 'example'];
-export const FIELD_LABELS = { word: '单词', phonetic: '音标', meaning: '释义', example: '例句' };
+export const FIELDS = ['word', 'phonetic', 'meaning', 'example', 'exampleZh'];
+export const FIELD_LABELS = { word: '单词', phonetic: '音标', meaning: '释义', example: '例句', exampleZh: '例句翻译' };
 
 const ALIASES = {
   word: ['word', 'words', 'term', 'headword', 'spelling', 'english', 'vocab', 'vocabulary', '单词', '英文', '英文单词', '词汇', '单词拼写'],
   phonetic: ['phonetic', 'phonetics', 'ipa', 'pronunciation', '音标', '读音', '发音'],
   meaning: ['meaning', 'definition', 'translation', 'sense', 'explain', '释义', '中文', '中文释义', '意思', '词义', '解释', '翻译'],
+  exampleZh: ['exampleZh', 'exampleCn', 'exampleTranslation', 'sentenceTranslation', '例句翻译', '例句中文', '中文例句', '例句译文', '译文'],
   example: ['example', 'examples', 'sentence', 'sample', '例句', '例子', '示例'],
 };
 
@@ -23,6 +24,7 @@ const CJK_RE = /[\u4e00-\u9fff]/;
 function aliasMatch(text, field) {
   const n = normalizeHeader(text);
   if (!n) return false;
+  if (field !== 'exampleZh' && ALIASES.exampleZh.some(a => n === normalizeHeader(a))) return false;
   for (const alias of ALIASES[field]) {
     const a = normalizeHeader(alias);
     if (n === a) return true;
@@ -34,7 +36,7 @@ function aliasMatch(text, field) {
 /** 根据首行猜测表头映射；不是表头则返回 null */
 export function guessHeaderMapping(firstRow) {
   if (!firstRow || !firstRow.length) return null;
-  const mapping = { word: -1, phonetic: -1, meaning: -1, example: -1 };
+  const mapping = { word: -1, phonetic: -1, meaning: -1, example: -1, exampleZh: -1 };
   let matched = 0;
   firstRow.forEach((cell, i) => {
     for (const f of FIELDS) {
@@ -108,10 +110,10 @@ export function isMarkdownSeparator(line) {
 }
 
 export function defaultMapping(columnCount) {
-  if (columnCount <= 1) return { word: 0, phonetic: -1, meaning: -1, example: -1 };
-  if (columnCount === 2) return { word: 0, phonetic: -1, meaning: 1, example: -1 };
-  if (columnCount === 3) return { word: 0, phonetic: 1, meaning: 2, example: -1 };
-  return { word: 0, phonetic: 1, meaning: 2, example: 3 };
+  if (columnCount <= 1) return { word: 0, phonetic: -1, meaning: -1, example: -1, exampleZh: -1 };
+  if (columnCount === 2) return { word: 0, phonetic: -1, meaning: 1, example: -1, exampleZh: -1 };
+  if (columnCount === 3) return { word: 0, phonetic: 1, meaning: 2, example: -1, exampleZh: -1 };
+  return { word: 0, phonetic: 1, meaning: 2, example: 3, exampleZh: columnCount === 5 ? 4 : -1 };
 }
 
 /**
@@ -162,6 +164,7 @@ export function mapRowToWord(row, mapping) {
     phonetic: get(mapping.phonetic),
     meaning: get(mapping.meaning),
     example: get(mapping.example),
+    exampleZh: get(mapping.exampleZh),
   };
 }
 
@@ -179,6 +182,9 @@ export function dedupeWords(records) {
     if (map.has(key)) {
       duplicates += 1;
       const prev = map.get(key);
+      if (r.exampleZh && r.example && (!prev.example || prev.example === r.example) && !prev.exampleZh) {
+        prev.exampleZh = String(r.exampleZh).trim();
+      }
       // 后面的重复行若补充了缺失字段，则合并
       for (const f of ['phonetic', 'meaning', 'example', 'forms', 'synonyms']) {
         if (!prev[f] && r[f]) prev[f] = String(r[f]).trim();
@@ -190,6 +196,7 @@ export function dedupeWords(records) {
       phonetic: String(r.phonetic || '').trim(),
       meaning: String(r.meaning || '').trim(),
       example: String(r.example || '').trim(),
+      exampleZh: r.example ? String(r.exampleZh || '').trim() : '',
       forms: String(r.forms || '').trim(),
       synonyms: String(r.synonyms || '').trim(),
     });
@@ -227,6 +234,7 @@ export function mapJSONWordItem(item) {
     phonetic: toText(pickField(item, 'phonetic')),
     meaning: toText(pickField(item, 'meaning')),
     example: toText(pickField(item, 'example')),
+    exampleZh: toText(pickField(item, 'exampleZh')),
     forms: toText(pickField(item, 'forms')),
     synonyms: toText(pickField(item, 'synonyms')),
   };
