@@ -1,7 +1,7 @@
 // 本地状态、词库/单词增删改、备份导出与恢复
 import { DAY_MS, EASE_DEFAULT, MIN_RETRY_MS, dayStr, newProgress, startOfDay } from './srs.js';
 import translations from './example-zh.json' with { type: 'json' };
-import { freshToday, makeItem } from './queue.js';
+import { freshToday, makeItem, resumeDay } from './queue.js';
 
 // 译文按完整原句索引，旧版存档无须重写。自定义译文优先。
 export function exampleZh(word) {
@@ -53,6 +53,7 @@ export function createDefaultState() {
     settings: defaultSettings(),
     stats: defaultStats(),
     today: null,
+    otherDays: [],
   };
 }
 
@@ -181,7 +182,10 @@ export function deleteWord(state, wordId) {
   state.words = state.words.filter((w) => w.id !== wordId);
   delete state.progress[wordId];
   if (state.today) {
-    state.today.parked = (state.today.parked || []).filter(it => it.wordId !== wordId);
+    if (state.today.drill) {
+      state.today.drill.ids = state.today.drill.ids.filter(id => id !== wordId);
+      if (!state.today.drill.ids.length) state.today.drill = null;
+    }
     state.today.queue = state.today.queue.filter((it) => it.wordId !== wordId);
     state.today.studied = state.today.studied.filter((id) => id !== wordId);
   }
@@ -193,10 +197,11 @@ export function deleteDeck(state, deckId) {
   state.words = state.words.filter((w) => w.deckId !== deckId);
   for (const id of removed) delete state.progress[id];
   if (state.today) {
-    state.today.parked = (state.today.parked || []).filter(it => !removed.has(it.wordId));
+    state.otherDays = (state.otherDays || []).filter(day => day.deckId !== deckId);
     state.today.queue = state.today.queue.filter((it) => !removed.has(it.wordId));
     state.today.studied = state.today.studied.filter((id) => !removed.has(id));
   }
+  if (state.today?.deckId === deckId) state.today = null;
   if (state.settings.activeDeckId === deckId || !state.decks.some((d) => d.id === state.settings.activeDeckId)) {
     state.settings.activeDeckId = state.decks[0]?.id || null;
   }
@@ -282,7 +287,15 @@ function normalizeRecall(r) {
   if (!r || typeof r.date !== 'string' || typeof r.correct !== 'boolean' ||
       ![r.hits, r.attempts, r.forgotten].every(n => Number.isSafeInteger(n) && n >= 0) ||
       r.attempts < 1 || r.hits + r.forgotten > r.attempts) return {};
-  return { recall: { date: r.date, correct: r.correct, hits: r.hits, attempts: r.attempts, forgotten: r.forgotten } };
+  const recall = { date: r.date, correct: r.correct, hits: r.hits, attempts: r.attempts, forgotten: r.forgotten };
+  for (const kind of ['new', 'review']) {
+    const counts = r[kind];
+    if (!counts || !Number.isSafeInteger(counts.attempts) || !Number.isSafeInteger(counts.hits) ||
+        counts.hits < 0 || counts.attempts < counts.hits || counts.attempts > r.attempts) continue;
+    recall[kind] = { attempts: counts.attempts, hits: counts.hits };
+    if (r.kind === kind) recall.kind = kind;
+  }
+  return { recall };
 }
 
 export function normalizeProgress(p) {
@@ -393,25 +406,27 @@ export function normalizeState(raw) {
     lastStudyDate: typeof st.lastStudyDate === 'string' ? st.lastStudyDate : null,
   };
 
-  if (raw.today && typeof raw.today === 'object') {
-    const t = freshToday(String(raw.today.date || dayStr(Date.now())));
-    t.totalReview = Number(raw.today.totalReview) || 0;
-    t.totalNew = Number(raw.today.totalNew) || 0;
-    t.doneReview = Number(raw.today.doneReview) || 0;
-    t.doneNew = Number(raw.today.doneNew) || 0;
-    t.seconds = Number(raw.today.seconds) || 0;
-    t.studied = Array.isArray(raw.today.studied) ? raw.today.studied.filter((id) => wordIds.has(id)) : [];
-    t.seq = Number(raw.today.seq) || 1;
-    t.extraRound = !!raw.today.extraRound;
+  const owners = new Map(state.words.map(w => [w.id, w.deckId]));
+  function readDay(saved, deckId, legacy = false) {
+    const belongs = id => legacy ? wordIds.has(id) : owners.get(id) === deckId;
+    const t = freshToday(String(saved.date || dayStr(Date.now())));
+    t.totalReview = Number(saved.totalReview) || 0;
+    t.totalNew = Number(saved.totalNew) || 0;
+    t.doneReview = Number(saved.doneReview) || 0;
+    t.doneNew = Number(saved.doneNew) || 0;
+    t.seconds = Number(saved.seconds) || 0;
+    t.studied = Array.isArray(saved.studied) ? saved.studied.filter((id) => belongs(id)) : [];
+    t.seq = Number(saved.seq) || 1;
+    t.extraRound = !!saved.extraRound;
     t.progressBefore = {};
-    const rawBefore = raw.today.progressBefore;
+    const rawBefore = saved.progressBefore;
     if (rawBefore && typeof rawBefore === 'object' && !Array.isArray(rawBefore)) {
       for (const [wid, prev] of Object.entries(rawBefore)) {
-        if (!wordIds.has(wid)) continue;
+        if (!belongs(wid)) continue;
         t.progressBefore[wid] = prev && typeof prev === 'object' ? { ...prev } : null;
       }
     }
-    const rawStatsBefore = raw.today.statsBefore;
+    const rawStatsBefore = saved.statsBefore;
     t.statsBefore =
       rawStatsBefore && typeof rawStatsBefore === 'object'
         ? {
@@ -421,7 +436,7 @@ export function normalizeState(raw) {
           }
         : null;
     const readItems = items => (Array.isArray(items) ? items : [])
-      .filter((it) => it && wordIds.has(it.wordId))
+      .filter((it) => it && belongs(it.wordId))
       .map((it) => ({
         qid: Number.isFinite(it.qid) ? it.qid : t.seq++,
         wordId: it.wordId,
@@ -437,12 +452,12 @@ export function normalizeState(raw) {
         dropped: !!it.dropped,
         group: Number.isFinite(it.group) ? it.group : 0,
       }));
-    t.queue = readItems(raw.today.queue);
-    t.parked = readItems(raw.today.parked).filter(it => (it.retry || it.added) && !it.done);
-    for (const item of [...t.queue, ...t.parked]) t.seq = Math.max(t.seq, item.qid + 1);
+    t.queue = readItems(saved.queue);
+    if (legacy) t.parked = readItems(saved.parked).filter(it => (it.retry || it.added) && !it.done);
+    for (const item of t.queue) t.seq = Math.max(t.seq, item.qid + 1);
     // 旧版存档没有今日快照：按今日队列里的作答记录补一份快照，
     // 让升级后「重新开始今天的学习」仍能回到今天第一个词
-    const hasSnapshot = Object.prototype.hasOwnProperty.call(raw.today, 'progressBefore');
+    const hasSnapshot = Object.prototype.hasOwnProperty.call(saved, 'progressBefore');
     if (!hasSnapshot && t.studied.length) {
       const todayStart = new Date(`${t.date}T00:00:00`).getTime();
       const dueToday = Number.isFinite(todayStart) ? todayStart - 1000 : 0;
@@ -469,7 +484,31 @@ export function normalizeState(raw) {
         lastStudyDate: state.stats.lastStudyDate || null,
       };
     }
-    state.today = t;
+    t.deckId = deckId;
+    t.answers = Number.isSafeInteger(saved.answers) ? Math.max(0, saved.answers) : t.doneNew + t.doneReview;
+    t.planKey = typeof saved.planKey === 'string' ? saved.planKey : null;
+    if (Number.isInteger(saved.summaryGroup) && t.queue.some(it => it.group === saved.summaryGroup && it.done)) {
+      t.summaryGroup = saved.summaryGroup;
+    }
+    if (Array.isArray(saved.drill?.ids)) {
+      const ids = [...new Set(saved.drill.ids.filter(belongs))];
+      const total = Math.max(ids.length, Number(saved.drill.total) || 0);
+      if (ids.length) t.drill = { ids, total };
+    }
+    return t;
+  }
+
+  const active = state.settings.activeDeckId;
+  if (raw.today && typeof raw.today === 'object') {
+    const legacy = !raw.today.deckId;
+    state.today = readDay(raw.today, active, legacy);
+    if (legacy) splitLegacyDay(state, owners);
+    const seen = new Set([active]);
+    for (const day of Array.isArray(raw.otherDays) ? raw.otherDays : []) {
+      if (!deckIds.has(day?.deckId) || seen.has(day.deckId) || day.date !== state.today.date) continue;
+      state.otherDays.push(readDay(day, day.deckId));
+      seen.add(day.deckId);
+    }
   }
   // 旧版按偏移后的钟表写入到期时间。恢复真实时间时保留原来的剩余等待时长。
   if (Number.isFinite(s.shiftDays) && s.shiftDays >= 1) {
@@ -477,15 +516,18 @@ export function normalizeState(raw) {
     const moveBack = (record, key) => {
       if (Number.isFinite(record?.[key])) record[key] -= offset;
     };
-    const t = state.today;
-    for (const p of [...Object.values(progress), ...Object.values(t?.progressBefore || {})]) {
+    for (const p of Object.values(progress)) {
       moveBack(p, 'due');
       moveBack(p, 'lastReviewAt');
     }
-    if (t) {
+    for (const t of [state.today, ...state.otherDays].filter(Boolean)) {
+      for (const p of Object.values(t.progressBefore)) {
+        moveBack(p, 'due');
+        moveBack(p, 'lastReviewAt');
+      }
       const oldDate = Date.parse(t.date + 'T12:00:00');
       if (Number.isFinite(oldDate)) t.date = dayStr(oldDate - offset);
-      for (const item of [...t.queue, ...t.parked]) {
+      for (const item of t.queue) {
         moveBack(item, 'dueAt');
         moveBack(item, 'doneAt');
       }
@@ -513,7 +555,7 @@ export function readSnapshot(raw) {
   return state;
 }
 
-/** 备份对象：词库 + 进度 + 设置 + 统计（不含今日队列） */
+/** 完整备份包含各词库当天的卡片、计数和重测时间。 */
 export function buildBackup(state, now = Date.now()) {
   return {
     app: BACKUP_APP,
@@ -524,6 +566,8 @@ export function buildBackup(state, now = Date.now()) {
     progress: state.progress,
     settings: state.settings,
     stats: state.stats,
+    today: state.today,
+    otherDays: state.otherDays,
   };
 }
 
@@ -540,16 +584,64 @@ export function isBackupObject(obj) {
   );
 }
 
-/** 从备份对象恢复（覆盖当前数据；今日队列重建） */
-export function restoreFromBackup(obj) {
+/** 当日恢复原队列，旧格式或跨日备份按当前日期重新排队。 */
+export function restoreFromBackup(obj, now = Date.now()) {
   if (!isBackupObject(obj)) throw new Error('不是有效的备份文件');
   if (!Array.isArray(obj.decks) || !Array.isArray(obj.words)) throw new Error('备份缺少词库数据');
   const state = readSnapshot(obj);
-  state.today = null;
+  resumeDay(state, now);
   state.settings.onboarded = true;
   return state;
 }
 
 export function stripBom(text) {
   return String(text || '').replace(/^\uFEFF/, '');
+}
+
+// v2.0.4 共用当天计数。按单词归属拆出旧队列，无法拆分的时间留给当时的当前词库。
+function splitLegacyDay(state, owners) {
+  const active = state.today;
+  const days = new Map([[active.deckId, active]]);
+  function ownerDay(id) {
+    const deckId = owners.get(id);
+    if (!days.has(deckId)) {
+      const day = { ...freshToday(active.date), deckId, seq: active.seq };
+      days.set(deckId, day);
+      state.otherDays.push(day);
+    }
+    return days.get(deckId);
+  }
+  const items = [...active.queue, ...active.parked];
+  delete active.parked;
+  active.queue = [];
+  for (const item of items) {
+    const day = ownerDay(item.wordId);
+    day.queue.push(item);
+    day.seq = Math.max(day.seq, item.qid + 1);
+  }
+  for (const [id, prev] of Object.entries(active.progressBefore)) {
+    const day = ownerDay(id);
+    if (day === active) continue;
+    day.progressBefore[id] = prev;
+    delete active.progressBefore[id];
+  }
+  active.studied = active.studied.filter(id => {
+    const day = ownerDay(id);
+    if (day === active) return true;
+    day.studied.push(id);
+    return false;
+  });
+  for (const day of state.otherDays) {
+    day.statsBefore = active.statsBefore;
+    for (const [id, prev] of Object.entries(day.progressBefore)) {
+      const field = prev ? 'doneReview' : 'doneNew';
+      if (active[field] > 0) {
+        active[field]--;
+        day[field]++;
+      }
+      day.answers += Math.max(0, (state.progress[id]?.answered || 0) - (prev?.answered || 0));
+    }
+  }
+  const answered = active.statsBefore ? state.stats.totalAnswered - active.statsBefore.totalAnswered : active.answers;
+  active.answers = Math.max(0, answered - state.otherDays.reduce((sum, day) => sum + day.answers, 0));
 }

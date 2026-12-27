@@ -3291,3 +3291,31 @@ body {
 .forgotten-row span { display: block; margin-top: 3px; color: var(--ink-2); font-size: 13px; }
 .forgotten-row strong { font-size: 13px; color: var(--orange-dark); }
 .state-actions [data-action="continue-study"] + .tiny { margin: 0 0 4px; line-height: 1.4; }
+
+.recall-breakdown {
+  width: 100%;
+  margin-top: 14px;
+  table-layout: fixed;
+  border-collapse: collapse;
+  font-size: 13px;
+  color: var(--ink);
+}
+.recall-breakdown th, .recall-breakdown td {
+  padding: 8px 2px;
+  border-top: 1px solid var(--line);
+  text-align: center;
+}
+.recall-breakdown th:first-child { width: 38%; text-align: left; }
+.recall-breakdown thead th { color: var(--ink-2); font-size: 12px; }
+.recall-breakdown small { display: block; color: var(--ink-2); font-size: 11px; }
+.drill-start { padding: 12px; margin: 4px 0 8px; }
+.drill-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 14px;
+  color: var(--green-deep);
+  font-size: 14px;
+}
+.drill-head button { font-size: 13px; padding: 9px 12px; min-height: 44px; }

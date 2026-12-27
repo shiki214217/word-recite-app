@@ -145,6 +145,56 @@ const assert = require('node:assert/strict');
     assert.equal(await p.evaluate(() => __wordApp.getState().settings.dailyNew), 1);
     assert.deepEqual(errors, []);
     console.log('PASS 继续学习、首次回忆正确率和重启恢复');
+    const breakdown = p.locator('.recall-breakdown tbody tr');
+    assert.match(await breakdown.first().innerText(), /50%/);
+    await p.evaluate(() => {
+      const s = __wordApp.getState();
+      for (const [i, word] of s.words.filter(w => !s.progress[w.id]).slice(0,2).entries()) {
+        s.progress[word.id] = { answered:5, interval:3, due:Date.now()+86400000,
+          recall:{ date:'2026-12-22', correct:false, attempts:5, hits:2, forgotten:2+i,
+            kind:'review', review:{attempts:5,hits:2} } };
+      }
+    });
+    const nav = screen => p.locator('#tabbar [data-screen="' + screen + '"]').click();
+    await nav('settings');
+    const download = p.waitForEvent('download');
+    await click('export-backup');
+    const file = await (await download).path();
+    const data = JSON.parse(require('node:fs').readFileSync(file,'utf8'));
+    assert.equal(data.today.doneNew,2);
+    await p.evaluate(() => { __wordApp.getState().today.doneNew = 0; });
+    p.once('dialog', d => d.accept());
+    await p.locator('#restore-file').setInputFiles({name:'backup.json', mimeType:'application/json', buffer:Buffer.from(JSON.stringify(data))});
+    await p.getByText('今日任务完成').waitFor();
+    assert.equal(await count(),2);
+    console.log('PASS 设置页完整备份导出与同日恢复');
+    await nav('stats');
+    assert.match(await breakdown.last().innerText(), /40%/);
+    assert.deepEqual(await p.locator('.forgotten-row strong').allTextContents(), ['3 天','2 天']);
+    const regular = () => p.evaluate(() => {
+      const s=__wordApp.getState();
+      return {queue:s.today.queue, stats:s.stats, progress:s.progress};
+    });
+    const beforeDrill=await regular();
+    await click('start-drill');
+    await click('drill-flip');
+    await click('drill-again');
+    await click('drill-flip');
+    await click('drill-known');
+    await click('drill-undo');
+    await click('drill-flip');
+    await click('drill-known');
+    await p.waitForTimeout(250);
+    await p.reload();
+    await nav('stats');
+    await p.getByText('继续专项复习 · 1 词').waitFor();
+    await click('start-drill');
+    await p.locator('#card').click();
+    await click('drill-known');
+    await p.getByText('专项复习完成').waitFor();
+    assert.deepEqual(await regular(),beforeDrill);
+    assert.deepEqual(errors,[]);
+    console.log('PASS 分类正确率、专项练习答错重排、撤销和中断续练');
   } finally {
     await browser.close();
   }

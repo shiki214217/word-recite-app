@@ -47,7 +47,7 @@ function learnCard(state, item, now, flipped) {
   const word = state.words.find((w) => w.id === item.wordId);
   if (!word) return '';
   const p = state.progress[word.id];
-  const tag = item.added && !item.counted ? '自由练习' : item.verify ? '延迟复测' : item.retry ? '组内重学' : item.type === 'new' ? '新词' : relativeTag(p, now);
+  const tag = item.drill ? '高频遗忘专项' : item.added && !item.counted ? '自由练习' : item.verify ? '延迟复测' : item.retry ? '组内重学' : item.type === 'new' ? '新词' : relativeTag(p, now);
   const meaning = word.meaning || '（暂无释义，可在词库中补全）';
   return `
   <div class="card-stage">
@@ -639,7 +639,7 @@ export function renderStats(state, ui, ctx) {
       <div class="mini-card"><span>已掌握</span><b>${counts.mastered}</b><small>间隔 ≥ 21 天或毕业</small></div>
       <div class="mini-card"><span>累计作答</span><b>${state.stats.totalAnswered || 0}</b><small>所有词库合计</small></div>
       <div class="mini-card"><span>连续学习天数</span><b>${state.stats.streakDays || 0}<em> 天</em></b><small>保持每日学习</small></div>
-      <div class="mini-card"><span>今日学习时间</span><b>${Math.floor((today.seconds || 0) / 60)}<em> 分钟</em></b><small>学习页停留计时</small></div>
+      <div class="mini-card"><span>本词库今日用时</span><b>${Math.floor((today.seconds || 0) / 60)}<em> 分钟</em></b><small>学习页停留计时</small></div>
     </div>
     ${renderRecall(state, ctx.now, deck)}
     <div class="chart-card">
@@ -718,7 +718,7 @@ export function renderSettings(state, ui) {
 
     <div class="setting-card">
       <h3>今日队列</h3>
-      <p class="tiny">如果队列出现异常，可以清空今日计数并按当前每日数量重新排队（学习进度保留）。</p>
+      <p class="tiny">每日数量对各词库分别生效。重建只清空当前词库的今日任务和计数。</p>
       <div class="btn-row">
         <button class="btn-soft" data-action="rebuild-today">重建今日队列</button>
         <button class="btn-soft" data-action="advance-reviews">提前复习已学词</button>
@@ -729,11 +729,11 @@ export function renderSettings(state, ui) {
     <div class="setting-card">
       <h3>数据与备份</h3>
       <div class="btn-row">
-        <button class="btn-soft" data-action="export-backup">导出备份（JSON）</button>
+        <button class="btn-soft" data-action="export-backup">导出完整备份</button>
         <button class="btn-soft" data-action="restore-backup">恢复备份</button>
       </div>
       <input type="file" id="restore-file" accept=".json,application/json" hidden>
-      <p class="tiny">备份包含词库、学习进度、设置与统计；恢复时会覆盖当前全部数据（会再次确认）。</p>
+      <p class="tiny">完整备份包含所有词库、进度、设置、统计和学习队列。同日接着学，跨日按当天计划排词。恢复会覆盖本机数据。</p>
     </div>
 
     <div class="setting-card about">
@@ -841,7 +841,7 @@ export function renderModal(state, ui) {
       <div class="restart-options">
         <button class="restart-option" data-action="restart-today">
           <span class="restart-option-title">重新开始今天的学习</span>
-          <span class="restart-option-desc">清空今日计数，撤回今天作答对单词进度和统计的影响，从今天第一个单词重新开始。词库和之前的进度保留。</span>
+          <span class="restart-option-desc">仅撤回当前词库今天的作答、计数和学习时长。</span>
         </button>
         <div class="restart-option restart-deck-option">
           <span class="restart-option-title">清空单个词库的学习进度</span>
@@ -915,7 +915,12 @@ function continueControls(state, now) {
 }
 
 function renderRecall(state, now, deck) {
-  const { today, total, frequent } = recallStats(state, now);
+  const { today, total, frequent, categories } = recallStats(state, now);
+  const drill = state.today.drill;
+  function score({ hits, attempts }) {
+    if (!attempts) return '<span>—</span>';
+    return `<b>${Math.round(100 * hits / attempts)}%</b><small>${hits} / ${attempts}</small>`;
+  }
   const metric = (label, result) => {
     const percent = result.attempts ? Math.round(100 * result.hits / result.attempts) : 0;
     return `<div class="recall-metric">
@@ -934,11 +939,42 @@ function renderRecall(state, now, deck) {
   return `<section class="chart-card recall-card">
       <h3>首次回忆正确率 <small>${escapeHtml(deck?.name || '')}</small></h3>
       <div class="recall-grid">${metric('今日', today)}${metric('累计', total)}</div>
-      <p class="tiny">每天每词只计首次新学或到期复习。「认识」和「太简单」算答对。</p>
+      <table class="recall-breakdown">
+        <thead><tr><th>分类</th><th>今日</th><th>累计</th></tr></thead>
+        <tbody>
+          <tr><th>新词认识率</th><td>${score(categories.new.today)}</td><td>${score(categories.new.total)}</td></tr>
+          <tr><th>复习正确率</th><td>${score(categories.review.today)}</td><td>${score(categories.review.total)}</td></tr>
+        </tbody>
+      </table>
+      <p class="tiny">每词每天只计首次新学或到期复习。「我认识」和「太简单」算答对。分类从 v2.0.5 开始记录。</p>
     </section>
     <section class="chart-card recall-card">
       <h3>高频遗忘单词 <small>${frequent.length > 10 ? '前 10 个' : '当前词库'}</small></h3>
+      ${frequent.length || drill ? `<button class="btn-primary full drill-start" data-action="start-drill">${drill ? '继续专项复习' : '开始专项复习'} · ${drill?.ids.length || frequent.length} 词</button>` : ''}
       ${rows || '<p class="tiny">还没有在两个不同日期忘记的复习词。</p>'}
-      <p class="tiny">按到期复习首次答错的天数排序，至少 2 天上榜。两项统计从升级后开始记录。</p>
+      <p class="tiny">按到期复习首次答错的天数排序，至少 2 天上榜。专项练习不计入正确率。</p>
     </section>`;
+}
+
+export function renderDrill(state, ui, now) {
+  const drill = state.today.drill;
+  const undo = ui.drillUndo ? '<button class="undo-btn" data-action="drill-undo">撤销</button>' : '';
+  const back = '<button class="btn-soft" data-action="nav" data-screen="stats">返回统计</button>';
+  if (!drill) {
+    return `<div class="learn-page"><section class="state-card">
+      <h2>专项复习完成</h2><p>本轮已练完 ${ui.drillUndo?.total || 0} 个词</p>
+      <div class="state-actions col">${back}${undo}</div></section></div>`;
+  }
+  const wordId = drill.ids[0];
+  const item = { wordId, drill: true, counted: false };
+  const id = escapeHtml(wordId);
+  return `<div class="learn-page">
+    <div class="drill-head">${back}<b>剩余 ${drill.ids.length} / ${drill.total}</b>${undo}</div>
+    ${learnCard(state, item, now, ui.flipped)}
+    ${ui.flipped ? `<div class="answer-row">
+      <button class="btn-unknown" data-action="drill-again" data-id="${id}">再练一次</button>
+      <button class="btn-know" data-action="drill-known" data-id="${id}">记住了</button></div>`
+      : '<button class="btn-primary full" data-action="drill-flip">查看释义</button>'}
+    <p class="reveal-tip">答错的词排到本轮末尾，正常复习计划不变</p>
+  </div>`;
 }

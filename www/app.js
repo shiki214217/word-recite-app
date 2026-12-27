@@ -1991,7 +1991,8 @@
     return {
       date,
       queue: [],
-      parked: [],
+      answers: 0,
+      drill: null,
       totalReview: 0,
       totalNew: 0,
       doneReview: 0,
@@ -2008,11 +2009,19 @@
   }
   function ensureToday(state2, now) {
     const ds = dayStr(now);
-    if (!state2.today || state2.today.date !== ds) {
-      state2.today = freshToday(ds);
+    const id = state2.settings.activeDeckId;
+    state2.otherDays ?? (state2.otherDays = []);
+    if (state2.today?.date !== ds || state2.today.deckId !== id) {
+      state2.otherDays = state2.otherDays.filter((t2) => t2.date === ds);
+      if (state2.today?.date === ds && state2.today.deckId && state2.decks.some((d) => d.id === state2.today.deckId)) {
+        undoLog.delete(state2.today);
+        state2.otherDays.push(state2.today);
+      }
+      const index = state2.otherDays.findIndex((t2) => t2.deckId === id);
+      state2.today = index < 0 ? freshToday(ds) : state2.otherDays.splice(index, 1)[0];
+      state2.today.deckId = id;
     }
     const t = state2.today;
-    t.parked = Array.isArray(t.parked) ? t.parked : [];
     t.queue = Array.isArray(t.queue) ? t.queue : [];
     t.studied = Array.isArray(t.studied) ? t.studied : [];
     t.totalReview = t.totalReview || 0;
@@ -2084,6 +2093,14 @@
     }
     return arr;
   }
+  function planKey(state2) {
+    const s2 = state2.settings;
+    return [s2.dailyNew, s2.dailyNewUnlimited, s2.dailyReview, s2.dailyReviewUnlimited, s2.groupSize].join("|");
+  }
+  function resumeDay(state2, now) {
+    const day = ensureToday(state2, now);
+    return day.planKey === planKey(state2) ? day : rebuildQueue(state2, now);
+  }
   function rebuildQueue(state2, now, earlyIds = null) {
     const today = ensureToday(state2, now);
     const deckWords = activeDeckWords(state2);
@@ -2094,12 +2111,9 @@
     const remainNew = Math.max(0, (limNew === LIMIT_UNLIMITED ? Infinity : limNew) - today.doneNew);
     const remainReview = Math.max(0, (limReview === LIMIT_UNLIMITED ? Infinity : limReview) - today.doneReview);
     undoLog.delete(today);
-    const valid = new Set(state2.words.map((w) => w.id));
-    const saved = [...today.parked, ...today.queue].filter(
-      (it) => it && (it.retry || it.added) && !it.done && valid.has(it.wordId)
-    );
-    today.parked = saved.filter((it) => !deckWordIds.has(it.wordId));
-    const pending = saved.filter((it) => deckWordIds.has(it.wordId));
+    today.planKey = planKey(state2);
+    today.summaryGroup = null;
+    const pending = today.queue.filter((it) => it && (it.retry || it.added) && !it.done && deckWordIds.has(it.wordId));
     const pendingRetries = pending.filter((it) => it.retry);
     const added = pending.filter((it) => it.added && !it.retry);
     const addedReviews = added.filter((it) => it.counted && it.type === "review").length;
@@ -2261,7 +2275,8 @@
       }
     }
     if (!today.statsBefore) {
-      today.statsBefore = {
+      const first = state2.otherDays.find((t) => t.statsBefore)?.statsBefore;
+      today.statsBefore = first ? { ...first } : {
         totalAnswered: state2.stats.totalAnswered || 0,
         streakDays: state2.stats.streakDays || 0,
         lastStudyDate: state2.stats.lastStudyDate || null
@@ -2305,7 +2320,7 @@
       index: today.queue.indexOf(item),
       item: { ...item },
       studied: today.studied.length,
-      counters: { seq, doneNew, doneReview, totalNew, totalReview, summaryGroup, statsBefore },
+      counters: { seq, doneNew, doneReview, totalNew, totalReview, summaryGroup, statsBefore, answers: today.answers },
       hadSnapshot: Object.prototype.hasOwnProperty.call(today.progressBefore, word.id),
       progress: state2.progress[word.id],
       stats: { ...state2.stats }
@@ -2328,11 +2343,15 @@
       }
       return { ok: true, item, word, progress: state2.progress[item.wordId] || null, retryAt: null };
     }
-    if (item.early && action === "know") {
-      snapshotToday(state2, today, null);
-      state2.stats.totalAnswered = (state2.stats.totalAnswered || 0) + 1;
+    today.answers++;
+    if (item.early && action !== "unknown") {
+      snapshotToday(state2, today, word.id);
+      const prev = state2.progress[word.id];
+      const progress2 = { ...prev, answered: (prev.answered || 0) + 1 };
+      state2.progress[word.id] = progress2;
+      state2.stats.totalAnswered++;
       markStudy(state2);
-      return { ok: true, item, word, progress: state2.progress[item.wordId] || null, retryAt: null };
+      return { ok: true, item, word, progress: progress2, retryAt: null };
     }
     let progress = null;
     let retryAt = null;
@@ -2349,9 +2368,17 @@
       if (item.counted && !item.retry && !item.early && prev?.recall?.date !== today.date) {
         const last = prev?.recall;
         const correct = action !== "unknown";
+        const kind = item.type === "new" ? "new" : "review";
+        const category = last?.[kind];
         progress.recall = {
+          ...last,
           date: today.date,
           correct,
+          kind,
+          [kind]: {
+            attempts: (category?.attempts || 0) + 1,
+            hits: (category?.hits || 0) + Number(correct)
+          },
           attempts: (last?.attempts || 0) + 1,
           hits: (last?.hits || 0) + Number(correct),
           forgotten: (last?.forgotten || 0) + Number(!correct && item.type === "review")
@@ -2425,19 +2452,13 @@
       if (prev && typeof prev === "object") state2.progress[wordId] = { ...prev };
       else delete state2.progress[wordId];
     }
-    if (today.statsBefore && typeof today.statsBefore === "object") {
-      const sb = today.statsBefore;
-      state2.stats = {
-        totalAnswered: Number.isFinite(sb.totalAnswered) ? Math.max(0, sb.totalAnswered) : 0,
-        streakDays: Number.isFinite(sb.streakDays) ? Math.max(0, sb.streakDays) : 0,
-        lastStudyDate: typeof sb.lastStudyDate === "string" ? sb.lastStudyDate : null
-      };
-    }
+    removeDayAnswers(state2, today, today.answers);
     state2.today = freshToday(dayStr(now));
     return rebuildQueue(state2, now);
   }
   function restartAllProgress(state2, now) {
     state2.progress = {};
+    state2.otherDays = [];
     state2.stats = { totalAnswered: 0, streakDays: 0, lastStudyDate: null };
     state2.today = freshToday(dayStr(now));
     return rebuildQueue(state2, now);
@@ -2454,26 +2475,19 @@
       }
       delete state2.progress[id];
     }
-    state2.stats.totalAnswered = Math.max(0, (state2.stats.totalAnswered || 0) - removedAnswered);
     const today = ensureToday(state2, now);
-    undoLog.delete(today);
-    today.parked = today.parked.filter((it) => !ids.has(it.wordId));
-    if (today.progressBefore && typeof today.progressBefore === "object") {
-      for (const id of ids) delete today.progressBefore[id];
-    }
-    if (state2.settings.activeDeckId === deckId) {
-      state2.today = freshToday(dayStr(now));
-      state2.today.parked = today.parked;
-      rebuildQueue(state2, now);
-    } else {
-      today.studied = today.studied.filter((id) => !ids.has(id));
-      today.queue = today.queue.filter((it) => it && !ids.has(it.wordId));
-      if (today.statsBefore && typeof today.statsBefore === "object") {
-        const base = Number.isFinite(today.statsBefore.totalAnswered) ? today.statsBefore.totalAnswered : 0;
-        today.statsBefore = { ...today.statsBefore, totalAnswered: Math.max(0, base - removedAnswered) };
-      }
-    }
+    const day = today.deckId === deckId ? today : state2.otherDays.find((t) => t.deckId === deckId);
+    removeDayAnswers(state2, day, removedAnswered);
+    state2.otherDays = state2.otherDays.filter((t) => t.deckId !== deckId);
+    if (today.deckId === deckId) resetToday(state2, now);
     return { ok: true, deck, words: ids.size };
+  }
+  function removeDayAnswers(state2, day, count) {
+    const remaining = Math.max(0, state2.stats.totalAnswered - count);
+    if (day?.statsBefore && ![state2.today, ...state2.otherDays].some((t) => t !== day && t.answers)) {
+      state2.stats = { ...day.statsBefore };
+    }
+    state2.stats.totalAnswered = remaining;
   }
   function addSeconds(state2, now, seconds) {
     const today = ensureToday(state2, now);
@@ -2556,6 +2570,8 @@
     const date = dayStr(now);
     const today = { hits: 0, attempts: 0 };
     const total = { hits: 0, attempts: 0 };
+    const split = () => ({ today: { hits: 0, attempts: 0 }, total: { hits: 0, attempts: 0 } });
+    const categories = { new: split(), review: split() };
     const frequent = [];
     for (const word of activeDeckWords(state2)) {
       const recall = state2.progress[word.id]?.recall;
@@ -2566,10 +2582,35 @@
         today.attempts++;
         today.hits += Number(recall.correct);
       }
+      for (const kind of ["new", "review"]) {
+        const category = categories[kind];
+        category.total.attempts += recall[kind]?.attempts || 0;
+        category.total.hits += recall[kind]?.hits || 0;
+        if (recall.date === date && recall.kind === kind) {
+          category.today.attempts++;
+          category.today.hits += Number(recall.correct);
+        }
+      }
       if (recall.forgotten >= 2) frequent.push({ word, days: recall.forgotten });
     }
     frequent.sort((a, b) => b.days - a.days || a.word.word.localeCompare(b.word.word));
-    return { today, total, frequent };
+    return { today, total, frequent, categories };
+  }
+  function startDrill(state2, now) {
+    const day = ensureToday(state2, now);
+    if (day.drill?.ids.length) return true;
+    const ids = recallStats(state2, now).frequent.map(({ word }) => word.id);
+    if (!ids.length) return false;
+    day.drill = { ids, total: ids.length };
+    return true;
+  }
+  function answerDrill(state2, id, correct, now) {
+    const day = state2.today;
+    if (day?.date !== dayStr(now) || day.deckId !== state2.settings.activeDeckId || day.drill?.ids[0] !== id || !id) return false;
+    const ids = day.drill.ids.slice(1);
+    if (!correct) ids.push(id);
+    day.drill = ids.length ? { ...day.drill, ids } : null;
+    return true;
   }
 
   // src/example-zh.json
@@ -7660,7 +7701,8 @@
       progress: {},
       settings: defaultSettings(),
       stats: defaultStats(),
-      today: null
+      today: null,
+      otherDays: []
     };
   }
   function activeDeck(state2) {
@@ -7772,7 +7814,10 @@
     state2.words = state2.words.filter((w) => w.id !== wordId);
     delete state2.progress[wordId];
     if (state2.today) {
-      state2.today.parked = (state2.today.parked || []).filter((it) => it.wordId !== wordId);
+      if (state2.today.drill) {
+        state2.today.drill.ids = state2.today.drill.ids.filter((id) => id !== wordId);
+        if (!state2.today.drill.ids.length) state2.today.drill = null;
+      }
       state2.today.queue = state2.today.queue.filter((it) => it.wordId !== wordId);
       state2.today.studied = state2.today.studied.filter((id) => id !== wordId);
     }
@@ -7783,10 +7828,11 @@
     state2.words = state2.words.filter((w) => w.deckId !== deckId);
     for (const id of removed) delete state2.progress[id];
     if (state2.today) {
-      state2.today.parked = (state2.today.parked || []).filter((it) => !removed.has(it.wordId));
+      state2.otherDays = (state2.otherDays || []).filter((day) => day.deckId !== deckId);
       state2.today.queue = state2.today.queue.filter((it) => !removed.has(it.wordId));
       state2.today.studied = state2.today.studied.filter((id) => !removed.has(id));
     }
+    if (state2.today?.deckId === deckId) state2.today = null;
     if (state2.settings.activeDeckId === deckId || !state2.decks.some((d) => d.id === state2.settings.activeDeckId)) {
       state2.settings.activeDeckId = state2.decks[0]?.id || null;
     }
@@ -7856,7 +7902,14 @@
   }
   function normalizeRecall(r) {
     if (!r || typeof r.date !== "string" || typeof r.correct !== "boolean" || ![r.hits, r.attempts, r.forgotten].every((n) => Number.isSafeInteger(n) && n >= 0) || r.attempts < 1 || r.hits + r.forgotten > r.attempts) return {};
-    return { recall: { date: r.date, correct: r.correct, hits: r.hits, attempts: r.attempts, forgotten: r.forgotten } };
+    const recall = { date: r.date, correct: r.correct, hits: r.hits, attempts: r.attempts, forgotten: r.forgotten };
+    for (const kind of ["new", "review"]) {
+      const counts = r[kind];
+      if (!counts || !Number.isSafeInteger(counts.attempts) || !Number.isSafeInteger(counts.hits) || counts.hits < 0 || counts.attempts < counts.hits || counts.attempts > r.attempts) continue;
+      recall[kind] = { attempts: counts.attempts, hits: counts.hits };
+      if (r.kind === kind) recall.kind = kind;
+    }
+    return { recall };
   }
   function normalizeProgress(p) {
     const base = newProgress();
@@ -7952,31 +8005,33 @@
       streakDays: Number.isFinite(st.streakDays) ? Math.max(0, st.streakDays) : 0,
       lastStudyDate: typeof st.lastStudyDate === "string" ? st.lastStudyDate : null
     };
-    if (raw.today && typeof raw.today === "object") {
-      const t = freshToday(String(raw.today.date || dayStr(Date.now())));
-      t.totalReview = Number(raw.today.totalReview) || 0;
-      t.totalNew = Number(raw.today.totalNew) || 0;
-      t.doneReview = Number(raw.today.doneReview) || 0;
-      t.doneNew = Number(raw.today.doneNew) || 0;
-      t.seconds = Number(raw.today.seconds) || 0;
-      t.studied = Array.isArray(raw.today.studied) ? raw.today.studied.filter((id) => wordIds.has(id)) : [];
-      t.seq = Number(raw.today.seq) || 1;
-      t.extraRound = !!raw.today.extraRound;
+    const owners = new Map(state2.words.map((w) => [w.id, w.deckId]));
+    function readDay(saved, deckId, legacy = false) {
+      const belongs = (id) => legacy ? wordIds.has(id) : owners.get(id) === deckId;
+      const t = freshToday(String(saved.date || dayStr(Date.now())));
+      t.totalReview = Number(saved.totalReview) || 0;
+      t.totalNew = Number(saved.totalNew) || 0;
+      t.doneReview = Number(saved.doneReview) || 0;
+      t.doneNew = Number(saved.doneNew) || 0;
+      t.seconds = Number(saved.seconds) || 0;
+      t.studied = Array.isArray(saved.studied) ? saved.studied.filter((id) => belongs(id)) : [];
+      t.seq = Number(saved.seq) || 1;
+      t.extraRound = !!saved.extraRound;
       t.progressBefore = {};
-      const rawBefore = raw.today.progressBefore;
+      const rawBefore = saved.progressBefore;
       if (rawBefore && typeof rawBefore === "object" && !Array.isArray(rawBefore)) {
         for (const [wid, prev] of Object.entries(rawBefore)) {
-          if (!wordIds.has(wid)) continue;
+          if (!belongs(wid)) continue;
           t.progressBefore[wid] = prev && typeof prev === "object" ? { ...prev } : null;
         }
       }
-      const rawStatsBefore = raw.today.statsBefore;
+      const rawStatsBefore = saved.statsBefore;
       t.statsBefore = rawStatsBefore && typeof rawStatsBefore === "object" ? {
         totalAnswered: Number.isFinite(rawStatsBefore.totalAnswered) ? Math.max(0, rawStatsBefore.totalAnswered) : 0,
         streakDays: Number.isFinite(rawStatsBefore.streakDays) ? Math.max(0, rawStatsBefore.streakDays) : 0,
         lastStudyDate: typeof rawStatsBefore.lastStudyDate === "string" ? rawStatsBefore.lastStudyDate : null
       } : null;
-      const readItems = (items) => (Array.isArray(items) ? items : []).filter((it) => it && wordIds.has(it.wordId)).map((it) => ({
+      const readItems = (items) => (Array.isArray(items) ? items : []).filter((it) => it && belongs(it.wordId)).map((it) => ({
         qid: Number.isFinite(it.qid) ? it.qid : t.seq++,
         wordId: it.wordId,
         type: it.type === "new" ? "new" : "review",
@@ -7991,10 +8046,10 @@
         dropped: !!it.dropped,
         group: Number.isFinite(it.group) ? it.group : 0
       }));
-      t.queue = readItems(raw.today.queue);
-      t.parked = readItems(raw.today.parked).filter((it) => (it.retry || it.added) && !it.done);
-      for (const item of [...t.queue, ...t.parked]) t.seq = Math.max(t.seq, item.qid + 1);
-      const hasSnapshot = Object.prototype.hasOwnProperty.call(raw.today, "progressBefore");
+      t.queue = readItems(saved.queue);
+      if (legacy) t.parked = readItems(saved.parked).filter((it) => (it.retry || it.added) && !it.done);
+      for (const item of t.queue) t.seq = Math.max(t.seq, item.qid + 1);
+      const hasSnapshot = Object.prototype.hasOwnProperty.call(saved, "progressBefore");
       if (!hasSnapshot && t.studied.length) {
         const todayStart = (/* @__PURE__ */ new Date(`${t.date}T00:00:00`)).getTime();
         const dueToday = Number.isFinite(todayStart) ? todayStart - 1e3 : 0;
@@ -8019,22 +8074,48 @@
           lastStudyDate: state2.stats.lastStudyDate || null
         };
       }
-      state2.today = t;
+      t.deckId = deckId;
+      t.answers = Number.isSafeInteger(saved.answers) ? Math.max(0, saved.answers) : t.doneNew + t.doneReview;
+      t.planKey = typeof saved.planKey === "string" ? saved.planKey : null;
+      if (Number.isInteger(saved.summaryGroup) && t.queue.some((it) => it.group === saved.summaryGroup && it.done)) {
+        t.summaryGroup = saved.summaryGroup;
+      }
+      if (Array.isArray(saved.drill?.ids)) {
+        const ids = [...new Set(saved.drill.ids.filter(belongs))];
+        const total = Math.max(ids.length, Number(saved.drill.total) || 0);
+        if (ids.length) t.drill = { ids, total };
+      }
+      return t;
+    }
+    const active = state2.settings.activeDeckId;
+    if (raw.today && typeof raw.today === "object") {
+      const legacy = !raw.today.deckId;
+      state2.today = readDay(raw.today, active, legacy);
+      if (legacy) splitLegacyDay(state2, owners);
+      const seen = /* @__PURE__ */ new Set([active]);
+      for (const day of Array.isArray(raw.otherDays) ? raw.otherDays : []) {
+        if (!deckIds.has(day?.deckId) || seen.has(day.deckId) || day.date !== state2.today.date) continue;
+        state2.otherDays.push(readDay(day, day.deckId));
+        seen.add(day.deckId);
+      }
     }
     if (Number.isFinite(s2.shiftDays) && s2.shiftDays >= 1) {
       const offset = Math.min(3650, Math.floor(s2.shiftDays)) * DAY_MS;
       const moveBack = (record, key) => {
         if (Number.isFinite(record?.[key])) record[key] -= offset;
       };
-      const t = state2.today;
-      for (const p of [...Object.values(progress), ...Object.values(t?.progressBefore || {})]) {
+      for (const p of Object.values(progress)) {
         moveBack(p, "due");
         moveBack(p, "lastReviewAt");
       }
-      if (t) {
+      for (const t of [state2.today, ...state2.otherDays].filter(Boolean)) {
+        for (const p of Object.values(t.progressBefore)) {
+          moveBack(p, "due");
+          moveBack(p, "lastReviewAt");
+        }
         const oldDate = Date.parse(t.date + "T12:00:00");
         if (Number.isFinite(oldDate)) t.date = dayStr(oldDate - offset);
-        for (const item of [...t.queue, ...t.parked]) {
+        for (const item of t.queue) {
           moveBack(item, "dueAt");
           moveBack(item, "doneAt");
         }
@@ -8062,7 +8143,9 @@
       words: state2.words,
       progress: state2.progress,
       settings: state2.settings,
-      stats: state2.stats
+      stats: state2.stats,
+      today: state2.today,
+      otherDays: state2.otherDays
     };
   }
   function exportBackupText(state2, now = Date.now()) {
@@ -8071,16 +8154,62 @@
   function isBackupObject(obj) {
     return !!(obj && typeof obj === "object" && (obj.app === BACKUP_APP || Array.isArray(obj.decks) && Array.isArray(obj.words) && obj.progress && typeof obj.progress === "object"));
   }
-  function restoreFromBackup(obj) {
+  function restoreFromBackup(obj, now = Date.now()) {
     if (!isBackupObject(obj)) throw new Error("不是有效的备份文件");
     if (!Array.isArray(obj.decks) || !Array.isArray(obj.words)) throw new Error("备份缺少词库数据");
     const state2 = readSnapshot(obj);
-    state2.today = null;
+    resumeDay(state2, now);
     state2.settings.onboarded = true;
     return state2;
   }
   function stripBom(text) {
     return String(text || "").replace(/^\uFEFF/, "");
+  }
+  function splitLegacyDay(state2, owners) {
+    const active = state2.today;
+    const days = /* @__PURE__ */ new Map([[active.deckId, active]]);
+    function ownerDay(id) {
+      const deckId = owners.get(id);
+      if (!days.has(deckId)) {
+        const day = { ...freshToday(active.date), deckId, seq: active.seq };
+        days.set(deckId, day);
+        state2.otherDays.push(day);
+      }
+      return days.get(deckId);
+    }
+    const items = [...active.queue, ...active.parked];
+    delete active.parked;
+    active.queue = [];
+    for (const item of items) {
+      const day = ownerDay(item.wordId);
+      day.queue.push(item);
+      day.seq = Math.max(day.seq, item.qid + 1);
+    }
+    for (const [id, prev] of Object.entries(active.progressBefore)) {
+      const day = ownerDay(id);
+      if (day === active) continue;
+      day.progressBefore[id] = prev;
+      delete active.progressBefore[id];
+    }
+    active.studied = active.studied.filter((id) => {
+      const day = ownerDay(id);
+      if (day === active) return true;
+      day.studied.push(id);
+      return false;
+    });
+    for (const day of state2.otherDays) {
+      day.statsBefore = active.statsBefore;
+      for (const [id, prev] of Object.entries(day.progressBefore)) {
+        const field = prev ? "doneReview" : "doneNew";
+        if (active[field] > 0) {
+          active[field]--;
+          day[field]++;
+        }
+        day.answers += Math.max(0, (state2.progress[id]?.answered || 0) - (prev?.answered || 0));
+      }
+    }
+    const answered = active.statsBefore ? state2.stats.totalAnswered - active.statsBefore.totalAnswered : active.answers;
+    active.answers = Math.max(0, answered - state2.otherDays.reduce((sum, day) => sum + day.answers, 0));
   }
 
   // src/importer.js
@@ -9045,7 +9174,7 @@
     const word = state2.words.find((w) => w.id === item.wordId);
     if (!word) return "";
     const p = state2.progress[word.id];
-    const tag = item.added && !item.counted ? "自由练习" : item.verify ? "延迟复测" : item.retry ? "组内重学" : item.type === "new" ? "新词" : relativeTag(p, now);
+    const tag = item.drill ? "高频遗忘专项" : item.added && !item.counted ? "自由练习" : item.verify ? "延迟复测" : item.retry ? "组内重学" : item.type === "new" ? "新词" : relativeTag(p, now);
     const meaning = word.meaning || "（暂无释义，可在词库中补全）";
     return `
   <div class="card-stage">
@@ -9566,7 +9695,7 @@ ability	/əˈbɪləti/	n. 能力；才能
       <div class="mini-card"><span>已掌握</span><b>${counts.mastered}</b><small>间隔 ≥ 21 天或毕业</small></div>
       <div class="mini-card"><span>累计作答</span><b>${state2.stats.totalAnswered || 0}</b><small>所有词库合计</small></div>
       <div class="mini-card"><span>连续学习天数</span><b>${state2.stats.streakDays || 0}<em> 天</em></b><small>保持每日学习</small></div>
-      <div class="mini-card"><span>今日学习时间</span><b>${Math.floor((today.seconds || 0) / 60)}<em> 分钟</em></b><small>学习页停留计时</small></div>
+      <div class="mini-card"><span>本词库今日用时</span><b>${Math.floor((today.seconds || 0) / 60)}<em> 分钟</em></b><small>学习页停留计时</small></div>
     </div>
     ${renderRecall(state2, ctx.now, deck)}
     <div class="chart-card">
@@ -9639,7 +9768,7 @@ ability	/əˈbɪləti/	n. 能力；才能
 
     <div class="setting-card">
       <h3>今日队列</h3>
-      <p class="tiny">如果队列出现异常，可以清空今日计数并按当前每日数量重新排队（学习进度保留）。</p>
+      <p class="tiny">每日数量对各词库分别生效。重建只清空当前词库的今日任务和计数。</p>
       <div class="btn-row">
         <button class="btn-soft" data-action="rebuild-today">重建今日队列</button>
         <button class="btn-soft" data-action="advance-reviews">提前复习已学词</button>
@@ -9650,11 +9779,11 @@ ability	/əˈbɪləti/	n. 能力；才能
     <div class="setting-card">
       <h3>数据与备份</h3>
       <div class="btn-row">
-        <button class="btn-soft" data-action="export-backup">导出备份（JSON）</button>
+        <button class="btn-soft" data-action="export-backup">导出完整备份</button>
         <button class="btn-soft" data-action="restore-backup">恢复备份</button>
       </div>
       <input type="file" id="restore-file" accept=".json,application/json" hidden>
-      <p class="tiny">备份包含词库、学习进度、设置与统计；恢复时会覆盖当前全部数据（会再次确认）。</p>
+      <p class="tiny">完整备份包含所有词库、进度、设置、统计和学习队列。同日接着学，跨日按当天计划排词。恢复会覆盖本机数据。</p>
     </div>
 
     <div class="setting-card about">
@@ -9748,7 +9877,7 @@ ability	/əˈbɪləti/	n. 能力；才能
       <div class="restart-options">
         <button class="restart-option" data-action="restart-today">
           <span class="restart-option-title">重新开始今天的学习</span>
-          <span class="restart-option-desc">清空今日计数，撤回今天作答对单词进度和统计的影响，从今天第一个单词重新开始。词库和之前的进度保留。</span>
+          <span class="restart-option-desc">仅撤回当前词库今天的作答、计数和学习时长。</span>
         </button>
         <div class="restart-option restart-deck-option">
           <span class="restart-option-title">清空单个词库的学习进度</span>
@@ -9820,7 +9949,12 @@ ability	/əˈbɪləti/	n. 能力；才能
     <div class="tiny">${hint}</div>`;
   }
   function renderRecall(state2, now, deck) {
-    const { today, total, frequent } = recallStats(state2, now);
+    const { today, total, frequent, categories } = recallStats(state2, now);
+    const drill = state2.today.drill;
+    function score({ hits, attempts }) {
+      if (!attempts) return "<span>—</span>";
+      return `<b>${Math.round(100 * hits / attempts)}%</b><small>${hits} / ${attempts}</small>`;
+    }
     const metric = (label, result2) => {
       const percent = result2.attempts ? Math.round(100 * result2.hits / result2.attempts) : 0;
       return `<div class="recall-metric">
@@ -9839,13 +9973,42 @@ ability	/əˈbɪləti/	n. 能力；才能
     return `<section class="chart-card recall-card">
       <h3>首次回忆正确率 <small>${escapeHtml(deck?.name || "")}</small></h3>
       <div class="recall-grid">${metric("今日", today)}${metric("累计", total)}</div>
-      <p class="tiny">每天每词只计首次新学或到期复习。「认识」和「太简单」算答对。</p>
+      <table class="recall-breakdown">
+        <thead><tr><th>分类</th><th>今日</th><th>累计</th></tr></thead>
+        <tbody>
+          <tr><th>新词认识率</th><td>${score(categories.new.today)}</td><td>${score(categories.new.total)}</td></tr>
+          <tr><th>复习正确率</th><td>${score(categories.review.today)}</td><td>${score(categories.review.total)}</td></tr>
+        </tbody>
+      </table>
+      <p class="tiny">每词每天只计首次新学或到期复习。「我认识」和「太简单」算答对。分类从 v2.0.5 开始记录。</p>
     </section>
     <section class="chart-card recall-card">
       <h3>高频遗忘单词 <small>${frequent.length > 10 ? "前 10 个" : "当前词库"}</small></h3>
+      ${frequent.length || drill ? `<button class="btn-primary full drill-start" data-action="start-drill">${drill ? "继续专项复习" : "开始专项复习"} · ${drill?.ids.length || frequent.length} 词</button>` : ""}
       ${rows || '<p class="tiny">还没有在两个不同日期忘记的复习词。</p>'}
-      <p class="tiny">按到期复习首次答错的天数排序，至少 2 天上榜。两项统计从升级后开始记录。</p>
+      <p class="tiny">按到期复习首次答错的天数排序，至少 2 天上榜。专项练习不计入正确率。</p>
     </section>`;
+  }
+  function renderDrill(state2, ui2, now) {
+    const drill = state2.today.drill;
+    const undo = ui2.drillUndo ? '<button class="undo-btn" data-action="drill-undo">撤销</button>' : "";
+    const back = '<button class="btn-soft" data-action="nav" data-screen="stats">返回统计</button>';
+    if (!drill) {
+      return `<div class="learn-page"><section class="state-card">
+      <h2>专项复习完成</h2><p>本轮已练完 ${ui2.drillUndo?.total || 0} 个词</p>
+      <div class="state-actions col">${back}${undo}</div></section></div>`;
+    }
+    const wordId = drill.ids[0];
+    const item = { wordId, drill: true, counted: false };
+    const id = escapeHtml(wordId);
+    return `<div class="learn-page">
+    <div class="drill-head">${back}<b>剩余 ${drill.ids.length} / ${drill.total}</b>${undo}</div>
+    ${learnCard(state2, item, now, ui2.flipped)}
+    ${ui2.flipped ? `<div class="answer-row">
+      <button class="btn-unknown" data-action="drill-again" data-id="${id}">再练一次</button>
+      <button class="btn-know" data-action="drill-known" data-id="${id}">记住了</button></div>` : '<button class="btn-primary full" data-action="drill-flip">查看释义</button>'}
+    <p class="reveal-tip">答错的词排到本轮末尾，正常复习计划不变</p>
+  </div>`;
   }
 
   // src/main.js
@@ -9922,8 +10085,7 @@ ability	/əˈbɪləti/	n. 能力；才能
       syncSampleDeck(state, sample_deck_default);
     }
     const now = Date.now();
-    ensureToday(state, now);
-    rebuildQueue(state, now);
+    resumeDay(state, now);
     saveState(state);
     systemThemeMedia = typeof window.matchMedia === "function" ? window.matchMedia("(prefers-color-scheme: dark)") : null;
     if (systemThemeMedia) {
@@ -9991,6 +10153,10 @@ ability	/əˈbɪləti/	n. 能力；才能
       const idx = Number(ui.peek.index);
       if (!Number.isInteger(idx) || idx < 0 || idx >= ui.history.length) ui.peek = null;
     }
+    if (ui.screen === "drill" && ui.drillDay !== state.today) {
+      ui.screen = "stats";
+      ui.drillUndo = null;
+    }
     if (ui.screen === "learn") syncCurrentItem(now);
     if (ui.screen === "learn" && ui.hold && !state.words.some((w) => w.id === ui.hold.wordId)) {
       ui.hold = null;
@@ -10003,7 +10169,10 @@ ability	/əˈbɪləti/	n. 能力；才能
     }
     let html = "";
     if (ui.screen === "learn") html = renderLearn(state, ui, { now, item, flipped: ui.flipped });
-    else if (ui.screen === "decks") html = renderDecks(state, ui);
+    else if (ui.screen === "drill") {
+      if (state.today.drill) ensureWordDetails(state.today.drill.ids[0]);
+      html = renderDrill(state, ui, now);
+    } else if (ui.screen === "decks") html = renderDecks(state, ui);
     else if (ui.screen === "add") html = renderAdd(state, ui);
     else if (ui.screen === "stats") html = renderStats(state, ui, { now });
     else if (ui.screen === "settings") html = renderSettings(state, ui);
@@ -10107,7 +10276,7 @@ ability	/əˈbɪləti/	n. 能力；才能
       ui.hold = null;
       clearLearnHistory();
       saveState(state);
-      if (ui.screen === "learn") render();
+      render();
     }
     if (state.settings.reminderOn && isNative() && Date.now() - (ui.lastReminderSyncAt || 0) > 6 * 3600 * 1e3) {
       void initReminders({ silent: true });
@@ -10163,7 +10332,8 @@ ability	/əˈbɪləti/	n. 能力；才能
     beforeAnswer = { history: ui.history.slice(), qid: res.item.qid };
     if (!res.item.verify) maybeMarkGroupSummary(res.item.group);
     saveState(state, false);
-    if (action === "easy" && res.word) showToast(`「${res.word.word}」已标记为太简单，之后会降低复习频率`);
+    if (res.item.early && action === "easy") showToast("已记录提前复习，原复习日期不变");
+    else if (action === "easy" && res.word) showToast(`「${res.word.word}」已标记为太简单，之后会降低复习频率`);
     pushHistory(res.item && res.item.wordId);
     ui.currentQid = null;
     ui.flipped = false;
@@ -10463,7 +10633,7 @@ ability	/əˈbɪləti/	n. 能力；才能
     if (!state.decks.some((d) => d.id === deckId)) return;
     if (state.settings.activeDeckId === deckId) return;
     state.settings.activeDeckId = deckId;
-    rebuildQueue(state, Date.now());
+    resumeDay(state, Date.now());
     saveState(state);
     ui.currentQid = null;
     ui.flipped = false;
@@ -10482,14 +10652,8 @@ ability	/əˈbɪləti/	n. 能力；才能
     const count = state.words.filter((w) => w.deckId === deckId).length;
     if (!window.confirm(`删除词库「${deck.name}」？
 其中的 ${count} 个单词及学习进度也会被删除。`)) return;
-    const wasActive = state.settings.activeDeckId === deckId;
     deleteDeck(state, deckId);
-    const now = Date.now();
-    if (wasActive) {
-      resetToday(state, now);
-    } else {
-      rebuildQueue(state, now);
-    }
+    resumeDay(state, Date.now());
     saveState(state);
     ui.currentQid = null;
     ui.flipped = false;
@@ -10747,9 +10911,6 @@ ability	/əˈbɪləti/	n. 能力；才能
       return;
     }
     if (!window.confirm("恢复备份会覆盖当前全部词库、学习进度和设置，确定继续吗？")) return;
-    const now = Date.now();
-    ensureToday(ns, now);
-    rebuildQueue(ns, now);
     restoring = true;
     try {
       await snapshots.save(ns);
@@ -10889,6 +11050,8 @@ ability	/əˈbɪləti/	n. 能力；才能
       case "nav": {
         const screen = actionEl.dataset.screen;
         if (!["learn", "decks", "stats", "settings", "add"].includes(screen)) return;
+        ui.drillDay = null;
+        ui.drillUndo = null;
         ui.screen = screen;
         ui.modal = null;
         ui.currentQid = null;
@@ -10947,6 +11110,42 @@ ability	/əˈbɪləti/	n. 能力；才能
         break;
       case "deck-export":
         handleExportDeck(actionEl.dataset.deckId || state.settings.activeDeckId);
+        break;
+      case "start-drill":
+        if (!startDrill(state, now)) {
+          render();
+          break;
+        }
+        ui.drillDay = state.today;
+        ui.drillUndo = null;
+        ui.flipped = false;
+        ui.screen = "drill";
+        saveState(state, false);
+        render();
+        break;
+      case "drill-flip":
+        ui.flipped = !ui.flipped;
+        render();
+        break;
+      case "drill-known":
+      case "drill-again": {
+        const before = state.today.drill;
+        if (answerDrill(state, actionEl.dataset.id, action === "drill-known", now)) {
+          ui.drillUndo = before;
+          ui.flipped = false;
+          saveState(state, false);
+        }
+        render();
+        break;
+      }
+      case "drill-undo":
+        if (ui.drillDay === state.today && ui.drillUndo) {
+          state.today.drill = ui.drillUndo;
+          ui.drillUndo = null;
+          ui.flipped = false;
+          saveState(state, false);
+          render();
+        }
         break;
       case "retry-save":
         saveState(state).then((ok) => {
@@ -11245,6 +11444,11 @@ ability	/əˈbɪləti/	n. 能力；才能
     }
     const card = e.target.closest ? e.target.closest("#card") : null;
     if (card && !card.classList.contains("peek-card") && !e.target.closest("button") && Date.now() >= suppressCardClickUntil) {
+      if (ui.screen === "drill") {
+        ui.flipped = !ui.flipped;
+        render();
+        return;
+      }
       card.classList.toggle("flipped");
       ui.flipped = card.classList.contains("flipped");
     }

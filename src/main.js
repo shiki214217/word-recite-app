@@ -5,6 +5,8 @@ import {
   addSeconds,
   advanceReviews,
   answerCard,
+  startDrill,
+  answerDrill,
   continueStudy,
   undoAnswer,
   dropPendingRetries,
@@ -13,6 +15,7 @@ import {
   nextRetryAt,
   pickNextItem,
   rebuildQueue,
+  resumeDay,
   restartAllProgress,
   restartDeckProgress,
   restartToday,
@@ -138,8 +141,7 @@ async function boot() {
     syncSampleDeck(state, sampleDeck);
   }
   const now = Date.now();
-  ensureToday(state, now);
-  rebuildQueue(state, now);
+  resumeDay(state, now);
   saveState(state);
   systemThemeMedia =
     typeof window.matchMedia === 'function' ? window.matchMedia('(prefers-color-scheme: dark)') : null;
@@ -214,6 +216,10 @@ function render(force = false) {
     const idx = Number(ui.peek.index);
     if (!Number.isInteger(idx) || idx < 0 || idx >= ui.history.length) ui.peek = null;
   }
+  if (ui.screen === 'drill' && ui.drillDay !== state.today) {
+    ui.screen = 'stats';
+    ui.drillUndo = null;
+  }
   if (ui.screen === 'learn') syncCurrentItem(now);
 
   if (ui.screen === 'learn' && ui.hold && !state.words.some((w) => w.id === ui.hold.wordId)) {
@@ -227,6 +233,10 @@ function render(force = false) {
   }
   let html = '';
   if (ui.screen === 'learn') html = views.renderLearn(state, ui, { now, item, flipped: ui.flipped });
+  else if (ui.screen === 'drill') {
+    if (state.today.drill) ensureWordDetails(state.today.drill.ids[0]);
+    html = views.renderDrill(state, ui, now);
+  }
   else if (ui.screen === 'decks') html = views.renderDecks(state, ui);
   else if (ui.screen === 'add') html = views.renderAdd(state, ui);
   else if (ui.screen === 'stats') html = views.renderStats(state, ui, { now });
@@ -335,7 +345,7 @@ function onVisibility() {
     ui.hold = null;
     clearLearnHistory();
     saveState(state);
-    if (ui.screen === 'learn') render();
+    render();
   }
   // 回到前台时段式续期通知窗口；用户可能刚在系统设置里改了通知/精确闹钟权限
   if (state.settings.reminderOn && isNative() && Date.now() - (ui.lastReminderSyncAt || 0) > 6 * 3600 * 1000) {
@@ -404,7 +414,8 @@ function finishAnswer(action, qid) {
   beforeAnswer = { history: ui.history.slice(), qid: res.item.qid };
   if (!res.item.verify) maybeMarkGroupSummary(res.item.group);
   saveState(state, false);
-  if (action === 'easy' && res.word) showToast(`「${res.word.word}」已标记为太简单，之后会降低复习频率`);
+  if (res.item.early && action === 'easy') showToast('已记录提前复习，原复习日期不变');
+  else if (action === 'easy' && res.word) showToast(`「${res.word.word}」已标记为太简单，之后会降低复习频率`);
   pushHistory(res.item && res.item.wordId);
   ui.currentQid = null;
   ui.flipped = false;
@@ -740,7 +751,7 @@ function switchDeck(deckId) {
   if (!state.decks.some((d) => d.id === deckId)) return;
   if (state.settings.activeDeckId === deckId) return;
   state.settings.activeDeckId = deckId;
-  rebuildQueue(state, Date.now());
+  resumeDay(state, Date.now());
   saveState(state);
   ui.currentQid = null;
   ui.flipped = false;
@@ -759,14 +770,8 @@ function handleDeckDelete(deckId) {
   if (!deck) return;
   const count = state.words.filter((w) => w.deckId === deckId).length;
   if (!window.confirm(`删除词库「${deck.name}」？\n其中的 ${count} 个单词及学习进度也会被删除。`)) return;
-  const wasActive = state.settings.activeDeckId === deckId;
   deleteDeck(state, deckId);
-  const now = Date.now();
-  if (wasActive) {
-    resetToday(state, now);
-  } else {
-    rebuildQueue(state, now);
-  }
+  resumeDay(state, Date.now());
   saveState(state);
   ui.currentQid = null;
   ui.flipped = false;
@@ -1044,9 +1049,6 @@ async function applyBackupData(data) {
     return;
   }
   if (!window.confirm('恢复备份会覆盖当前全部词库、学习进度和设置，确定继续吗？')) return;
-  const now = Date.now();
-  ensureToday(ns, now);
-  rebuildQueue(ns, now);
   restoring = true;
   try {
     await snapshots.save(ns);
@@ -1198,6 +1200,8 @@ function handleAction(actionEl, e) {
     case 'nav': {
       const screen = actionEl.dataset.screen;
       if (!['learn', 'decks', 'stats', 'settings', 'add'].includes(screen)) return;
+      ui.drillDay = null;
+      ui.drillUndo = null;
       ui.screen = screen;
       ui.modal = null;
       ui.currentQid = null;
@@ -1256,6 +1260,39 @@ function handleAction(actionEl, e) {
       break;
     case 'deck-export':
       handleExportDeck(actionEl.dataset.deckId || state.settings.activeDeckId);
+      break;
+    case 'start-drill':
+      if (!startDrill(state, now)) { render(); break; }
+      ui.drillDay = state.today;
+      ui.drillUndo = null;
+      ui.flipped = false;
+      ui.screen = 'drill';
+      saveState(state, false);
+      render();
+      break;
+    case 'drill-flip':
+      ui.flipped = !ui.flipped;
+      render();
+      break;
+    case 'drill-known':
+    case 'drill-again': {
+      const before = state.today.drill;
+      if (answerDrill(state, actionEl.dataset.id, action === 'drill-known', now)) {
+        ui.drillUndo = before;
+        ui.flipped = false;
+        saveState(state, false);
+      }
+      render();
+      break;
+    }
+    case 'drill-undo':
+      if (ui.drillDay === state.today && ui.drillUndo) {
+        state.today.drill = ui.drillUndo;
+        ui.drillUndo = null;
+        ui.flipped = false;
+        saveState(state, false);
+        render();
+      }
       break;
     case 'retry-save':
       saveState(state).then(ok => { if (ok) showToast('已保存'); });
@@ -1559,6 +1596,11 @@ document.addEventListener('click', (e) => {
     !e.target.closest('button') &&
     Date.now() >= suppressCardClickUntil
   ) {
+    if (ui.screen === 'drill') {
+      ui.flipped = !ui.flipped;
+      render();
+      return;
+    }
     card.classList.toggle('flipped');
     ui.flipped = card.classList.contains('flipped');
   }

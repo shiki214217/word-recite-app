@@ -171,7 +171,7 @@ test('备份：导出 → 解析 → 恢复，词库/进度/设置一致且今�
   const obj = JSON.parse(text);
   assert.equal(obj.app, BACKUP_APP);
   assert.ok(obj.decks && obj.words && obj.progress && obj.settings && obj.stats);
-  assert.equal(obj.today, undefined);
+  assert.equal(obj.today.date, 'old');
 
   const restored = restoreFromBackup(obj);
   assert.equal(restored.decks.length, state.decks.length);
@@ -181,7 +181,8 @@ test('备份：导出 → 解析 → 恢复，词库/进度/设置一致且今�
   assert.equal(restored.settings.reminderTime, '07:45');
   assert.equal(restored.settings.reminderOn, true);
   assert.equal(restored.stats.totalAnswered, 42);
-  assert.equal(restored.today, null);
+  assert.notEqual(restored.today.date, 'old');
+  assert.equal(restored.today.doneNew, 0);
 
   assert.throws(() => restoreFromBackup({ foo: 1 }), /备份/);
 });
@@ -218,11 +219,11 @@ test('normalizeState：损坏数据容错、孤儿进度移除、时间校验', 
   assert.equal(ok.settings.reminderTime, '08:05');
 });
 
-test('buildBackup 不含今日队列', () => {
+test('buildBackup 保存今日队列', () => {
   const state = createDefaultState();
   state.today = { date: 'x', queue: [], studied: [] };
   const b = buildBackup(state, 0);
-  assert.equal('today' in b, false);
+  assert.deepEqual(b.today, state.today);
   assert.equal(b.app, BACKUP_APP);
 });
 
