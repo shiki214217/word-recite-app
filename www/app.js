@@ -2033,6 +2033,7 @@
       qid: today.seq++,
       wordId: fields.wordId,
       type: fields.type,
+      added: !!fields.added,
       retry: !!fields.retry,
       verify: !!fields.verify,
       early: !!fields.early,
@@ -2094,25 +2095,29 @@
     const remainReview = Math.max(0, (limReview === LIMIT_UNLIMITED ? Infinity : limReview) - today.doneReview);
     undoLog.delete(today);
     const valid = new Set(state2.words.map((w) => w.id));
-    const retries = [...today.parked || [], ...today.queue].filter(
-      (it) => it && it.retry && !it.done && valid.has(it.wordId)
+    const saved = [...today.parked, ...today.queue].filter(
+      (it) => it && (it.retry || it.added) && !it.done && valid.has(it.wordId)
     );
-    today.parked = retries.filter((it) => !deckWordIds.has(it.wordId));
-    const pendingRetries = retries.filter((it) => deckWordIds.has(it.wordId));
+    today.parked = saved.filter((it) => !deckWordIds.has(it.wordId));
+    const pending = saved.filter((it) => deckWordIds.has(it.wordId));
+    const pendingRetries = pending.filter((it) => it.retry);
+    const added = pending.filter((it) => it.added && !it.retry);
+    const addedReviews = added.filter((it) => it.counted && it.type === "review").length;
+    const addedNew = added.filter((it) => it.counted && it.type === "new").length;
     if (!deckWords.length) {
       today.queue = [];
       today.totalReview = today.doneReview;
       today.totalNew = today.doneNew;
       return today;
     }
-    const retryWordIds = new Set(pendingRetries.map((it) => it.wordId));
+    const reserved = new Set(pending.map((it) => it.wordId));
     const reviewCandidates = deckWords.filter((w) => {
-      if (studied.has(w.id) || retryWordIds.has(w.id)) return false;
+      if (studied.has(w.id) || reserved.has(w.id)) return false;
       const p = state2.progress[w.id];
       if (!p || !p.answered || p.graduated) return false;
       return p.due != null && (p.due <= now || Boolean(earlyIds && earlyIds.has(w.id)));
     });
-    const reviewLimit = remainReview === LIMIT_UNLIMITED ? reviewCandidates.length : Math.min(reviewCandidates.length, remainReview);
+    const reviewLimit = remainReview === LIMIT_UNLIMITED ? reviewCandidates.length : Math.min(reviewCandidates.length, Math.max(0, remainReview - addedReviews));
     let reviewSelected;
     if (reviewLimit <= 0) {
       reviewSelected = [];
@@ -2165,7 +2170,7 @@
       });
     });
     const newCandidates = deckWords.filter((w) => {
-      if (studied.has(w.id) || retryWordIds.has(w.id)) return false;
+      if (studied.has(w.id) || reserved.has(w.id)) return false;
       const p = state2.progress[w.id];
       return !p || !p.answered;
     });
@@ -2173,7 +2178,7 @@
       newCandidates,
       `${today.date}|${state2.settings.activeDeckId || ""}|new`
     );
-    const newItems = newOrdered.slice(0, remainNew === LIMIT_UNLIMITED ? newOrdered.length : remainNew).map((w) => makeItem(today, { wordId: w.id, type: "new", counted: true, dueAt: null }));
+    const newItems = newOrdered.slice(0, remainNew === LIMIT_UNLIMITED ? newOrdered.length : Math.max(0, remainNew - addedNew)).map((w) => makeItem(today, { wordId: w.id, type: "new", counted: true, dueAt: null }));
     const groupSize = groupSizeOf(state2);
     let groupIdx = 0;
     let inGroup = 0;
@@ -2185,6 +2190,7 @@
       it.group = groupIdx;
       inGroup += 1;
     };
+    added.forEach(assignGroup);
     reviewItems.forEach(assignGroup);
     newItems.forEach(assignGroup);
     const lastGroup = Math.max(0, groupIdx);
@@ -2193,9 +2199,9 @@
       it.dueAt = null;
       it.group = Number.isFinite(it.group) ? Math.min(Math.max(0, it.group), lastGroup) : lastGroup;
     }
-    today.queue = [...reviewItems, ...newItems, ...pendingRetries];
-    today.totalReview = today.doneReview + reviewItems.length;
-    today.totalNew = today.doneNew + newItems.length;
+    today.queue = [...added, ...reviewItems, ...newItems, ...pendingRetries];
+    today.totalReview = today.doneReview + addedReviews + reviewItems.length;
+    today.totalNew = today.doneNew + addedNew + newItems.length;
     today.summaryGroup = null;
     return today;
   }
@@ -2315,8 +2321,11 @@
         today.totalReview = Math.max(today.totalReview, today.doneReview);
       }
     }
-    if (!today.studied.includes(item.wordId)) today.studied.push(item.wordId);
+    if (item.counted && !today.studied.includes(item.wordId)) today.studied.push(item.wordId);
     if (!item.counted && !item.retry) {
+      if (item.added && action === "unknown") {
+        today.queue.push(makeItem(today, item));
+      }
       return { ok: true, item, word, progress: state2.progress[item.wordId] || null, retryAt: null };
     }
     if (item.early && action === "know") {
@@ -2336,6 +2345,17 @@
         progress = { ...prev, answered: prev.answered + 1, lastReviewAt: now, due: now + MIN_RETRY_MS };
       } else {
         progress = applyAnswer(prev, item.retry && action === "easy" ? "know" : action, now);
+      }
+      if (item.counted && !item.retry && !item.early && prev?.recall?.date !== today.date) {
+        const last = prev?.recall;
+        const correct = action !== "unknown";
+        progress.recall = {
+          date: today.date,
+          correct,
+          attempts: (last?.attempts || 0) + 1,
+          hits: (last?.hits || 0) + Number(correct),
+          forgotten: (last?.forgotten || 0) + Number(!correct && item.type === "review")
+        };
       }
       state2.progress[item.wordId] = progress;
       state2.stats.totalAnswered = (state2.stats.totalAnswered || 0) + 1;
@@ -2490,6 +2510,66 @@
       });
     }
     return result2;
+  }
+  function nextStudyGroup(state2, now) {
+    const today = state2.today;
+    const excluded = new Set(today.studied);
+    const waiting = new Set(pendingItems(today).map((it) => it.wordId));
+    const reviews = [], fresh = [], practice = [];
+    for (const word of activeDeckWords(state2)) {
+      if (waiting.has(word.id)) continue;
+      const p = state2.progress[word.id];
+      if (p?.answered) practice.push(word.id);
+      if (excluded.has(word.id)) continue;
+      if (!p?.answered) fresh.push(word.id);
+      else if (!p.graduated && p.due != null && p.due <= now) reviews.push(word.id);
+    }
+    const size = groupSizeOf(state2);
+    const seed = today.date + "|" + state2.settings.activeDeckId + "|" + today.seq;
+    reviews.sort((a, b) => state2.progress[a].due - state2.progress[b].due);
+    const result2 = reviews.slice(0, size).map((wordId) => ({ wordId, type: "review", counted: true }));
+    if (result2.length < size) {
+      for (const wordId of shuffleWithSeed(fresh, seed).slice(0, size - result2.length)) {
+        result2.push({ wordId, type: "new", counted: true });
+      }
+    }
+    if (result2.length) return result2;
+    return shuffleWithSeed(practice, seed).slice(0, size).map((wordId) => ({ wordId, type: "review", counted: false }));
+  }
+  function continueStudy(state2, now) {
+    if (state2.today?.date !== dayStr(now)) {
+      rebuildQueue(state2, now);
+      return false;
+    }
+    const today = state2.today;
+    if (pickNextItem(today, now) || today.summaryGroup != null) return false;
+    const group = nextStudyGroup(state2, now);
+    if (!group.length) return false;
+    undoLog.delete(today);
+    const waiting = pendingItems(today);
+    today.queue = group.map((item) => makeItem(today, { ...item, added: true })).concat(waiting);
+    today.totalReview = today.doneReview + group.filter((it) => it.counted && it.type === "review").length;
+    today.totalNew = today.doneNew + group.filter((it) => it.type === "new").length;
+    return true;
+  }
+  function recallStats(state2, now) {
+    const date = dayStr(now);
+    const today = { hits: 0, attempts: 0 };
+    const total = { hits: 0, attempts: 0 };
+    const frequent = [];
+    for (const word of activeDeckWords(state2)) {
+      const recall = state2.progress[word.id]?.recall;
+      if (!recall) continue;
+      total.hits += recall.hits;
+      total.attempts += recall.attempts;
+      if (recall.date === date) {
+        today.attempts++;
+        today.hits += Number(recall.correct);
+      }
+      if (recall.forgotten >= 2) frequent.push({ word, days: recall.forgotten });
+    }
+    frequent.sort((a, b) => b.days - a.days || a.word.word.localeCompare(b.word.word));
+    return { today, total, frequent };
   }
 
   // src/example-zh.json
@@ -7563,7 +7643,6 @@
       activeDeckId: null,
       reminderTime: "20:00",
       reminderOn: true,
-      shiftDays: 0,
       theme: "light",
       onboarded: false,
       synonymsVersion: 2
@@ -7775,11 +7854,16 @@
   function isDeckShareObject(obj) {
     return !!(obj && typeof obj === "object" && obj.format === DECK_SHARE_FORMAT && Array.isArray(obj.words));
   }
+  function normalizeRecall(r) {
+    if (!r || typeof r.date !== "string" || typeof r.correct !== "boolean" || ![r.hits, r.attempts, r.forgotten].every((n) => Number.isSafeInteger(n) && n >= 0) || r.attempts < 1 || r.hits + r.forgotten > r.attempts) return {};
+    return { recall: { date: r.date, correct: r.correct, hits: r.hits, attempts: r.attempts, forgotten: r.forgotten } };
+  }
   function normalizeProgress(p) {
     const base = newProgress();
     if (!p || typeof p !== "object") return base;
     const ease = Number.isFinite(p.ease) ? Math.min(2.9, Math.max(1.3, p.ease)) : EASE_DEFAULT;
     return {
+      ...normalizeRecall(p.recall),
       due: typeof p.due === "number" ? p.due : null,
       interval: Number.isFinite(p.interval) ? Math.max(0, p.interval) : 0,
       ease,
@@ -7858,7 +7942,6 @@
       activeDeckId: deckIds.has(s2.activeDeckId) ? s2.activeDeckId : state2.decks[0]?.id || null,
       reminderTime: validTime(s2.reminderTime) ? s2.reminderTime : "20:00",
       reminderOn: s2.reminderOn !== false,
-      shiftDays: Number.isFinite(s2.shiftDays) && s2.shiftDays > 0 ? Math.min(3650, Math.floor(s2.shiftDays)) : 0,
       theme: s2.theme === "dark" || s2.theme === "system" || s2.theme === "light" ? s2.theme : "light",
       onboarded: !!s2.onboarded,
       synonymsVersion: 2
@@ -7897,6 +7980,7 @@
         qid: Number.isFinite(it.qid) ? it.qid : t.seq++,
         wordId: it.wordId,
         type: it.type === "new" ? "new" : "review",
+        added: !!it.added,
         retry: !!it.retry,
         counted: it.counted !== false,
         done: !!it.done,
@@ -7908,7 +7992,7 @@
         group: Number.isFinite(it.group) ? it.group : 0
       }));
       t.queue = readItems(raw.today.queue);
-      t.parked = readItems(raw.today.parked).filter((it) => it.retry && !it.done);
+      t.parked = readItems(raw.today.parked).filter((it) => (it.retry || it.added) && !it.done);
       for (const item of [...t.queue, ...t.parked]) t.seq = Math.max(t.seq, item.qid + 1);
       const hasSnapshot = Object.prototype.hasOwnProperty.call(raw.today, "progressBefore");
       if (!hasSnapshot && t.studied.length) {
@@ -7936,6 +8020,25 @@
         };
       }
       state2.today = t;
+    }
+    if (Number.isFinite(s2.shiftDays) && s2.shiftDays >= 1) {
+      const offset = Math.min(3650, Math.floor(s2.shiftDays)) * DAY_MS;
+      const moveBack = (record, key) => {
+        if (Number.isFinite(record?.[key])) record[key] -= offset;
+      };
+      const t = state2.today;
+      for (const p of [...Object.values(progress), ...Object.values(t?.progressBefore || {})]) {
+        moveBack(p, "due");
+        moveBack(p, "lastReviewAt");
+      }
+      if (t) {
+        const oldDate = Date.parse(t.date + "T12:00:00");
+        if (Number.isFinite(oldDate)) t.date = dayStr(oldDate - offset);
+        for (const item of [...t.queue, ...t.parked]) {
+          moveBack(item, "dueAt");
+          moveBack(item, "doneAt");
+        }
+      }
     }
     return state2;
   }
@@ -8942,7 +9045,7 @@
     const word = state2.words.find((w) => w.id === item.wordId);
     if (!word) return "";
     const p = state2.progress[word.id];
-    const tag = item.verify ? "延迟复测" : item.retry ? "组内重学" : item.type === "new" ? "新词" : relativeTag(p, now);
+    const tag = item.added && !item.counted ? "自由练习" : item.verify ? "延迟复测" : item.retry ? "组内重学" : item.type === "new" ? "新词" : relativeTag(p, now);
     const meaning = word.meaning || "（暂无释义，可在词库中补全）";
     return `
   <div class="card-stage">
@@ -8951,7 +9054,7 @@
         <div class="card-face card-front">
           <div class="card-top">
             <span class="due-tag">${escapeHtml(tag)}</span>
-            ${item.retry ? "" : `<button class="easy-btn" data-action="easy" data-qid="${item.qid}">标记为太简单</button>`}
+            ${item.retry || !item.counted ? "" : `<button class="easy-btn" data-action="easy" data-qid="${item.qid}">标记为太简单</button>`}
           </div>
           <div class="front-main">
             <div class="word-main">${escapeHtml(word.word)}</div>
@@ -8968,7 +9071,7 @@
         <div class="card-face card-back">
           <div class="card-top">
             <span class="due-tag">${escapeHtml(tag)}</span>
-            ${item.retry ? "" : `<button class="easy-btn" data-action="easy" data-qid="${item.qid}">标记为太简单</button>`}
+            ${item.retry || !item.counted ? "" : `<button class="easy-btn" data-action="easy" data-qid="${item.qid}">标记为太简单</button>`}
           </div>
           <div class="back-main">
             <div class="word-small-row">
@@ -9125,7 +9228,7 @@
       if (holdWord) {
         return `<div class="learn-page">${learnStatsBar(state2)}${holdCard(state2, holdWord)}
         <button class="btn-primary full next-card-btn" data-action="next-card">下一个</button>
-        <p class="reveal-tip">本组末尾再学，答对后约 10 分钟复测，跨日则明天复习</p>
+        <p class="reveal-tip">${ui2.hold.practice ? "本组末尾再练一次，自由练习不计入统计" : "本组末尾再学，答对后约 10 分钟复测，跨日则明天复习"}</p>
         ${swipeHint(ui2)}
       </div>`;
       }
@@ -9153,6 +9256,7 @@
         <h2>稍等片刻再来</h2>
         <p>还有 <b>${pending.length}</b> 个词待复测，下一次将在<br><b id="wait-countdown" class="countdown">${fmtCountdown((nextAt || now) - now)}</b> 后重新出现</p>
         <div class="state-actions col">
+          ${continueControls(state2, now)}
           <button class="btn-soft" data-action="drop-retries">跳过本次复测，明天复习</button>
           <button class="btn-ghost" data-action="nav" data-screen="decks">去词库管理</button>
         </div>
@@ -9181,10 +9285,9 @@
           <div><span>学习时间</span><b>${Math.floor((t.seconds || 0) / 60)}<small> min</small></b></div>
         </div>
         <div class="state-actions col">
-          <button class="btn-primary" data-action="next-day">下一天</button>
+          ${continueControls(state2, now)}
           <button class="btn-soft" data-action="nav" data-screen="decks">去词库管理</button>
         </div>
-        <p class="tiny">把日期调到第二天：今日计数清零，到期复习和下一批新词会重新排入</p>
       </div>`;
       } else {
         body = `
@@ -9193,7 +9296,8 @@
         <h2>今天没有需要学习的单词</h2>
         <p>可能今日新词 / 复习数量设为 0，或者当前词库没有到期需要复习的单词。</p>
         <div class="state-actions col">
-          <button class="btn-primary" data-action="open-plan">调整今日计划</button>
+          ${continueControls(state2, now)}
+          <button class="btn-soft" data-action="open-plan">调整今日计划</button>
           <button class="btn-soft" data-action="nav" data-screen="decks">去词库管理</button>
         </div>
       </div>`;
@@ -9464,6 +9568,7 @@ ability	/əˈbɪləti/	n. 能力；才能
       <div class="mini-card"><span>连续学习天数</span><b>${state2.stats.streakDays || 0}<em> 天</em></b><small>保持每日学习</small></div>
       <div class="mini-card"><span>今日学习时间</span><b>${Math.floor((today.seconds || 0) / 60)}<em> 分钟</em></b><small>学习页停留计时</small></div>
     </div>
+    ${renderRecall(state2, ctx.now, deck)}
     <div class="chart-card">
       <h3>未来 7 天待复习量 <small>${deck ? escapeHtml(deck.name) : ""}</small></h3>
       <div class="bars">${bars}</div>
@@ -9701,6 +9806,47 @@ ability	/əˈbɪləti/	n. 能力；才能
     }
     return `<div class="modal-backdrop" data-action="close-modal-backdrop"><div class="modal ${cls}" role="dialog" aria-modal="true">${inner}</div></div>`;
   }
+  function continueControls(state2, now) {
+    const group = nextStudyGroup(state2, now);
+    if (!group.length) return "";
+    const reviews = group.filter((it) => it.type === "review").length;
+    const fresh = group.length - reviews;
+    const plan = [
+      reviews ? `复习 ${reviews} 个` : "",
+      fresh ? `新词 ${fresh} 个` : ""
+    ].filter(Boolean).join(" · ");
+    const hint = group[0].counted ? `今日加学 · ${plan}` : `自由练习 ${group.length} 个词，复习日期和统计不变`;
+    return `<button class="btn-primary" data-action="continue-study">继续学习</button>
+    <div class="tiny">${hint}</div>`;
+  }
+  function renderRecall(state2, now, deck) {
+    const { today, total, frequent } = recallStats(state2, now);
+    const metric = (label, result2) => {
+      const percent = result2.attempts ? Math.round(100 * result2.hits / result2.attempts) : 0;
+      return `<div class="recall-metric">
+      <span>${label}</span>
+      <b>${result2.attempts ? percent + "%" : "—"}</b>
+      <div class="recall-track"><div style="width:${percent}%"></div></div>
+      <small>${result2.attempts ? `答对 ${result2.hits} / ${result2.attempts} 次` : "暂无首次作答"}</small>
+    </div>`;
+    };
+    const rows = frequent.slice(0, 10).map(({ word, days }) => `
+    <div class="forgotten-row">
+      <div><b>${escapeHtml(word.word)}</b><span>${escapeHtml(word.meaning || "暂无释义")}</span></div>
+      <strong>${days} 天</strong>
+      <button class="summary-speak" data-action="speak" data-text="${escapeHtml(word.word)}" aria-label="朗读 ${escapeHtml(word.word)}">${icon("speaker")}</button>
+    </div>`).join("");
+    return `<section class="chart-card recall-card">
+      <h3>首次回忆正确率 <small>${escapeHtml(deck?.name || "")}</small></h3>
+      <div class="recall-grid">${metric("今日", today)}${metric("累计", total)}</div>
+      <p class="tiny">每天每词只计首次新学或到期复习。「认识」和「太简单」算答对。</p>
+    </section>
+    <section class="chart-card recall-card">
+      <h3>高频遗忘单词 <small>${frequent.length > 10 ? "前 10 个" : "当前词库"}</small></h3>
+      ${rows || '<p class="tiny">还没有在两个不同日期忘记的复习词。</p>'}
+      <p class="tiny">按到期复习首次答错的天数排序，至少 2 天上榜。两项统计从升级后开始记录。</p>
+    </section>`;
+  }
 
   // src/main.js
   var state = null;
@@ -9711,10 +9857,6 @@ ability	/əˈbɪləti/	n. 能力；才能
   var lastModalHtml = null;
   var wordListFrame = 0;
   var searchFrame = 0;
-  function appNow() {
-    const shift = state && state.settings && Number.isFinite(state.settings.shiftDays) ? state.settings.shiftDays : 0;
-    return Date.now() + shift * DAY_MS;
-  }
   var ui = {
     screen: "learn",
     deckQuery: "",
@@ -9779,7 +9921,7 @@ ability	/əˈbɪləti/	n. 能力；才能
     } else {
       syncSampleDeck(state, sample_deck_default);
     }
-    const now = appNow();
+    const now = Date.now();
     ensureToday(state, now);
     rebuildQueue(state, now);
     saveState(state);
@@ -9827,7 +9969,7 @@ ability	/əˈbɪləti/	n. 能力；才能
   function render(force = false) {
     if (force) lastViewHtml = "";
     applyTheme();
-    const now = appNow();
+    const now = Date.now();
     if (ui.screen !== "learn") ui.reveal = null;
     const prevDate = state.today ? state.today.date : null;
     ensureToday(state, now);
@@ -9906,7 +10048,7 @@ ability	/əˈbɪləti/	n. 能力；才能
   }
   function tick() {
     if (!state || restoring) return;
-    const now = appNow();
+    const now = Date.now();
     if (!state.today || state.today.date !== dayStr(now)) {
       const prev = state.today ? state.today.date : null;
       ensureToday(state, now);
@@ -9954,7 +10096,7 @@ ability	/əˈbɪləti/	n. 能力；才能
       saveState(state, false);
       return;
     }
-    const now = appNow();
+    const now = Date.now();
     const prev = state.today ? state.today.date : null;
     ensureToday(state, now);
     if (prev !== state.today.date) {
@@ -10012,7 +10154,7 @@ ability	/əˈbɪləti/	n. 能力；才能
     }, 40);
   }
   function finishAnswer(action, qid) {
-    const now = appNow();
+    const now = Date.now();
     const res = answerCard(state, Number(qid), action, now);
     if (!res.ok) {
       showToast(res.error || "操作失败");
@@ -10036,7 +10178,7 @@ ability	/əˈbɪləti/	n. 能力；才能
   function handleAnswer(action, qid) {
     const q = Number(qid);
     if (action === "unknown") {
-      const now = appNow();
+      const now = Date.now();
       const res = answerCard(state, q, "unknown", now);
       if (!res.ok) {
         showToast(res.error || "操作失败");
@@ -10044,7 +10186,7 @@ ability	/əˈbɪləti/	n. 能力；才能
       }
       beforeAnswer = { history: ui.history.slice(), qid: res.item.qid };
       saveState(state, false);
-      ui.hold = { wordId: res.item.wordId, group: res.item.group };
+      ui.hold = { wordId: res.item.wordId, group: res.item.group, practice: res.item.added && !res.item.counted };
       ui.currentQid = null;
       ui.flipped = false;
       ui.reveal = null;
@@ -10192,7 +10334,7 @@ ability	/əˈbɪləti/	n. 能力；才能
   }
   function applyPlan(values, { closeModal = true, message = "已按新计划重排今日队列" } = {}) {
     Object.assign(state.settings, values);
-    rebuildQueue(state, appNow());
+    rebuildQueue(state, Date.now());
     saveState(state);
     ui.currentQid = null;
     ui.flipped = false;
@@ -10220,7 +10362,7 @@ ability	/əˈbɪləti/	n. 能力；才能
     state.settings.dailyReviewUnlimited = vals.dailyReviewUnlimited;
     state.settings.groupSize = groupSize;
     state.settings.onboarded = true;
-    rebuildQueue(state, appNow());
+    rebuildQueue(state, Date.now());
     saveState(state);
     ui.modal = null;
     clearLearnHistory();
@@ -10247,7 +10389,7 @@ ability	/əˈbɪləti/	n. 能力；才能
   }
   async function handleSettingChange(el) {
     const key = el.dataset.setting;
-    const now = appNow();
+    const now = Date.now();
     if (key === "dailyNew" || key === "dailyReview") {
       const raw = String(el.value ?? "").trim();
       const n = raw === "" ? 0 : Number(raw);
@@ -10321,7 +10463,7 @@ ability	/əˈbɪləti/	n. 能力；才能
     if (!state.decks.some((d) => d.id === deckId)) return;
     if (state.settings.activeDeckId === deckId) return;
     state.settings.activeDeckId = deckId;
-    rebuildQueue(state, appNow());
+    rebuildQueue(state, Date.now());
     saveState(state);
     ui.currentQid = null;
     ui.flipped = false;
@@ -10342,7 +10484,7 @@ ability	/əˈbɪləti/	n. 能力；才能
 其中的 ${count} 个单词及学习进度也会被删除。`)) return;
     const wasActive = state.settings.activeDeckId === deckId;
     deleteDeck(state, deckId);
-    const now = appNow();
+    const now = Date.now();
     if (wasActive) {
       resetToday(state, now);
     } else {
@@ -10379,7 +10521,7 @@ ability	/əˈbɪləti/	n. 能力；才能
       }
       const deck = createDeck(state, name);
       if (!state.settings.activeDeckId) state.settings.activeDeckId = deck.id;
-      rebuildQueue(state, appNow());
+      rebuildQueue(state, Date.now());
       saveState(state);
       ui.modal = null;
       renderModal2();
@@ -10432,7 +10574,7 @@ ability	/əˈbɪləti/	n. 能力；才能
     if (!w) return;
     if (!window.confirm(`删除单词「${w.word}」及其学习进度？`)) return;
     deleteWord(state, wordId);
-    rebuildQueue(state, appNow());
+    rebuildQueue(state, Date.now());
     saveState(state);
     ui.currentQid = null;
     ui.flipped = false;
@@ -10500,7 +10642,7 @@ ability	/əˈbɪləti/	n. 能力；才能
   }
   function handleManualSave() {
     updateManualDraftFromDom();
-    const now = appNow();
+    const now = Date.now();
     const deckId = document.getElementById("manual-deck")?.value || ui.manualDeckId || state.settings.activeDeckId;
     const deck = state.decks.find((d) => d.id === deckId);
     if (!deck) {
@@ -10605,7 +10747,7 @@ ability	/əˈbɪləti/	n. 能力；才能
       return;
     }
     if (!window.confirm("恢复备份会覆盖当前全部词库、学习进度和设置，确定继续吗？")) return;
-    const now = Date.now() + ns.settings.shiftDays * DAY_MS;
+    const now = Date.now();
     ensureToday(ns, now);
     rebuildQueue(ns, now);
     restoring = true;
@@ -10668,7 +10810,7 @@ ability	/əˈbɪləti/	n. 能力；才能
     }
     const input = document.getElementById("import-deck-name");
     const name = String((input ? input.value : ui.importDeckName) || "").trim() || defaultImportDeckName();
-    const now = appNow();
+    const now = Date.now();
     const { deck, added, skipped } = importDeck(state, name, p.words);
     ensureToday(state, now);
     rebuildQueue(state, now);
@@ -10707,7 +10849,7 @@ ability	/əˈbɪləti/	n. 能力；才能
   }
   async function handleExportBackup() {
     const text = exportBackupText(state);
-    const fileName = `wordapp-backup-${dayStr(appNow())}.json`;
+    const fileName = `wordapp-backup-${dayStr(Date.now())}.json`;
     const res = await exportBackupFile(text, fileName);
     if (res.ok) showToast("备份已导出");
     else showToast(res.message || "导出失败", 3e3);
@@ -10725,7 +10867,7 @@ ability	/əˈbɪləti/	n. 能力；才能
     }
     let text;
     try {
-      text = exportDeckText(state, deck.id, appNow());
+      text = exportDeckText(state, deck.id, Date.now());
     } catch (e) {
       showToast(e.message || "导出失败", 3e3);
       return;
@@ -10742,7 +10884,7 @@ ability	/əˈbɪləti/	n. 能力；才能
   }
   function handleAction(actionEl, e) {
     const action = actionEl.dataset.action;
-    const now = appNow();
+    const now = Date.now();
     switch (action) {
       case "nav": {
         const screen = actionEl.dataset.screen;
@@ -10874,21 +11016,15 @@ ability	/əˈbɪləti/	n. 能力；才能
         });
         break;
       }
-      case "next-day": {
-        state.settings.shiftDays = Math.min(3650, (state.settings.shiftDays || 0) + 1);
-        const nextNow = appNow();
-        ensureToday(state, nextNow);
-        rebuildQueue(state, nextNow);
-        saveState(state);
+      case "continue-study": {
+        continueStudy(state, now);
+        saveState(state, false);
         ui.currentQid = null;
         ui.flipped = false;
         ui.reveal = null;
         ui.hold = null;
-        clearLearnHistory();
-        ui.modal = null;
-        ui.screen = "learn";
+        ui.peek = null;
         render();
-        showToast("已进入下一天，今日任务已重新排好");
         break;
       }
       case "drop-retries":
@@ -11225,7 +11361,7 @@ ability	/əˈbɪləti/	n. 能力；才能
   globalThis.__wordApp = {
     getState: () => state,
     getUi: () => ui,
-    rebuildQueue: () => rebuildQueue(state, appNow())
+    rebuildQueue: () => rebuildQueue(state, Date.now())
   };
   boot();
 })();

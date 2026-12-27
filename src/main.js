@@ -1,14 +1,11 @@
 // 应用入口：状态、事件、计时与渲染协调
 import sampleDeck from './sample-deck.json';
-import {
-  DAY_MS,
-  dayStr,
-  startOfDay,
-} from './srs.js';
+import { dayStr } from './srs.js';
 import {
   addSeconds,
   advanceReviews,
   answerCard,
+  continueStudy,
   undoAnswer,
   dropPendingRetries,
   ensureToday,
@@ -69,15 +66,6 @@ let lastTabbarHtml = '';
 let lastModalHtml = null;
 let wordListFrame = 0;
 let searchFrame = 0;
-
-// 应用内“当前时间”：设置里的 shiftDays 让“下一天”按钮能把日期往后调
-function appNow() {
-  const shift =
-    state && state.settings && Number.isFinite(state.settings.shiftDays)
-      ? state.settings.shiftDays
-      : 0;
-  return Date.now() + shift * DAY_MS;
-}
 
 const ui = {
   screen: 'learn',
@@ -149,7 +137,7 @@ async function boot() {
     // 老用户：给已有的示例词库补齐新增词条（保留原词条与学习进度）
     syncSampleDeck(state, sampleDeck);
   }
-  const now = appNow();
+  const now = Date.now();
   ensureToday(state, now);
   rebuildQueue(state, now);
   saveState(state);
@@ -203,7 +191,7 @@ function syncCurrentItem(now) {
 function render(force = false) {
   if (force) lastViewHtml = '';
   applyTheme();
-  const now = appNow();
+  const now = Date.now();
   if (ui.screen !== 'learn') ui.reveal = null;
   const prevDate = state.today ? state.today.date : null;
   ensureToday(state, now);
@@ -287,7 +275,7 @@ function focusLater(id, select = false) {
 
 function tick() {
   if (!state || restoring) return;
-  const now = appNow();
+  const now = Date.now();
   if (!state.today || state.today.date !== dayStr(now)) {
     const prev = state.today ? state.today.date : null;
     ensureToday(state, now);
@@ -336,7 +324,7 @@ function onVisibility() {
     saveState(state, false);
     return;
   }
-  const now = appNow();
+  const now = Date.now();
   const prev = state.today ? state.today.date : null;
   ensureToday(state, now);
   if (prev !== state.today.date) {
@@ -407,7 +395,7 @@ function focusWordInput() {
 /* ============================== 学习页动作 ============================== */
 
 function finishAnswer(action, qid) {
-  const now = appNow();
+  const now = Date.now();
   const res = answerCard(state, Number(qid), action, now);
   if (!res.ok) {
     showToast(res.error || '操作失败');
@@ -435,7 +423,7 @@ function maybeMarkGroupSummary(group) {
 function handleAnswer(action, qid) {
   const q = Number(qid);
   if (action === 'unknown') {
-    const now = appNow();
+    const now = Date.now();
     const res = answerCard(state, q, 'unknown', now);
     if (!res.ok) {
       showToast(res.error || '操作失败');
@@ -443,7 +431,7 @@ function handleAnswer(action, qid) {
     }
     beforeAnswer = { history: ui.history.slice(), qid: res.item.qid };
     saveState(state, false);
-    ui.hold = { wordId: res.item.wordId, group: res.item.group };
+    ui.hold = { wordId: res.item.wordId, group: res.item.group, practice: res.item.added && !res.item.counted };
     ui.currentQid = null;
     ui.flipped = false;
     ui.reveal = null;
@@ -615,7 +603,7 @@ function readLimitInputs(newId, newUnlimId, reviewId, reviewUnlimId) {
 
 function applyPlan(values, { closeModal = true, message = '已按新计划重排今日队列' } = {}) {
   Object.assign(state.settings, values);
-  rebuildQueue(state, appNow());
+  rebuildQueue(state, Date.now());
   saveState(state);
   ui.currentQid = null;
   ui.flipped = false;
@@ -644,7 +632,7 @@ function handleOnboardingConfirm() {
   state.settings.dailyReviewUnlimited = vals.dailyReviewUnlimited;
   state.settings.groupSize = groupSize;
   state.settings.onboarded = true;
-  rebuildQueue(state, appNow());
+  rebuildQueue(state, Date.now());
   saveState(state);
   ui.modal = null;
   clearLearnHistory();
@@ -674,7 +662,7 @@ function readGroupSizeValue(id) {
 
 async function handleSettingChange(el) {
   const key = el.dataset.setting;
-  const now = appNow();
+  const now = Date.now();
   if (key === 'dailyNew' || key === 'dailyReview') {
     const raw = String(el.value ?? '').trim();
     const n = raw === '' ? 0 : Number(raw);
@@ -752,7 +740,7 @@ function switchDeck(deckId) {
   if (!state.decks.some((d) => d.id === deckId)) return;
   if (state.settings.activeDeckId === deckId) return;
   state.settings.activeDeckId = deckId;
-  rebuildQueue(state, appNow());
+  rebuildQueue(state, Date.now());
   saveState(state);
   ui.currentQid = null;
   ui.flipped = false;
@@ -773,7 +761,7 @@ function handleDeckDelete(deckId) {
   if (!window.confirm(`删除词库「${deck.name}」？\n其中的 ${count} 个单词及学习进度也会被删除。`)) return;
   const wasActive = state.settings.activeDeckId === deckId;
   deleteDeck(state, deckId);
-  const now = appNow();
+  const now = Date.now();
   if (wasActive) {
     resetToday(state, now);
   } else {
@@ -812,7 +800,7 @@ function handleDeckNameSave() {
     }
     const deck = createDeck(state, name);
     if (!state.settings.activeDeckId) state.settings.activeDeckId = deck.id;
-    rebuildQueue(state, appNow());
+    rebuildQueue(state, Date.now());
     saveState(state);
     ui.modal = null;
     renderModal();
@@ -867,7 +855,7 @@ function handleWordDelete(wordId) {
   if (!w) return;
   if (!window.confirm(`删除单词「${w.word}」及其学习进度？`)) return;
   deleteWord(state, wordId);
-  rebuildQueue(state, appNow());
+  rebuildQueue(state, Date.now());
   saveState(state);
   ui.currentQid = null;
   ui.flipped = false;
@@ -942,7 +930,7 @@ async function runLookup() {
 
 function handleManualSave() {
   updateManualDraftFromDom();
-  const now = appNow();
+  const now = Date.now();
   const deckId =
     document.getElementById('manual-deck')?.value || ui.manualDeckId || state.settings.activeDeckId;
   const deck = state.decks.find((d) => d.id === deckId);
@@ -1056,7 +1044,7 @@ async function applyBackupData(data) {
     return;
   }
   if (!window.confirm('恢复备份会覆盖当前全部词库、学习进度和设置，确定继续吗？')) return;
-  const now = Date.now() + ns.settings.shiftDays * DAY_MS;
+  const now = Date.now();
   ensureToday(ns, now);
   rebuildQueue(ns, now);
   restoring = true;
@@ -1121,7 +1109,7 @@ function handleImportConfirm() {
   }
   const input = document.getElementById('import-deck-name');
   const name = String((input ? input.value : ui.importDeckName) || '').trim() || defaultImportDeckName();
-  const now = appNow();
+  const now = Date.now();
   const { deck, added, skipped } = importDeck(state, name, p.words);
   ensureToday(state, now);
   rebuildQueue(state, now);
@@ -1162,7 +1150,7 @@ function handleMappingChange(el) {
 
 async function handleExportBackup() {
   const text = exportBackupText(state);
-  const fileName = `wordapp-backup-${dayStr(appNow())}.json`;
+  const fileName = `wordapp-backup-${dayStr(Date.now())}.json`;
   const res = await exportBackupFile(text, fileName);
   if (res.ok) showToast('备份已导出');
   else showToast(res.message || '导出失败', 3000);
@@ -1181,7 +1169,7 @@ async function handleExportDeck(deckId) {
   }
   let text;
   try {
-    text = exportDeckText(state, deck.id, appNow());
+    text = exportDeckText(state, deck.id, Date.now());
   } catch (e) {
     showToast(e.message || '导出失败', 3000);
     return;
@@ -1205,7 +1193,7 @@ async function handleExportDeck(deckId) {
 
 function handleAction(actionEl, e) {
   const action = actionEl.dataset.action;
-  const now = appNow();
+  const now = Date.now();
   switch (action) {
     case 'nav': {
       const screen = actionEl.dataset.screen;
@@ -1335,21 +1323,15 @@ function handleAction(actionEl, e) {
       });
       break;
     }
-    case 'next-day': {
-      state.settings.shiftDays = Math.min(3650, (state.settings.shiftDays || 0) + 1);
-      const nextNow = appNow();
-      ensureToday(state, nextNow);
-      rebuildQueue(state, nextNow);
-      saveState(state);
+    case 'continue-study': {
+      continueStudy(state, now);
+      saveState(state, false);
       ui.currentQid = null;
       ui.flipped = false;
       ui.reveal = null;
       ui.hold = null;
-      clearLearnHistory();
-      ui.modal = null;
-      ui.screen = 'learn';
+      ui.peek = null;
       render();
-      showToast('已进入下一天，今日任务已重新排好');
       break;
     }
     case 'drop-retries':
@@ -1704,7 +1686,7 @@ document.addEventListener('keydown', (e) => {
 globalThis.__wordApp = {
   getState: () => state,
   getUi: () => ui,
-  rebuildQueue: () => rebuildQueue(state, appNow()),
+  rebuildQueue: () => rebuildQueue(state, Date.now()),
 };
 
 boot();

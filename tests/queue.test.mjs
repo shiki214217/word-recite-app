@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { DAY_MS, MIN_RETRY_MS, startOfDay } from '../src/srs.js';
 import {
+  continueStudy, nextStudyGroup, recallStats,
   advanceStudyDay,
   advanceReviews,
   answerCard, undoAnswer,
@@ -714,4 +715,102 @@ test('撤销保留额外学习时长与收藏，复习词进度完整还原', ()
   assert.equal(s.today.seconds, 20);
   assert.ok(s.words[0].starred);
   assert.equal(s.today.doneReview, 0);
+});
+
+test('继续学习按组追加到期词再补新词，跨词库和重启恢复剩余任务', () => {
+  let s = makeState({dailyNew:1,dailyReview:0,words:6});
+  s.settings.groupSize = 3;
+  const original = s.today.date;
+  const first = pickNextItem(s.today,base);
+  assert.equal(continueStudy(s, base),false);
+  answerCard(s,first.qid,'know',base);
+  const overdue = s.words.find(w => w.id !== first.wordId);
+  s.progress[overdue.id] = {answered:1,due:base-500};
+  s.today.seconds = 35;
+  assert.ok(continueStudy(s,base));
+  assert.equal(s.today.date, original);
+  assert.equal(s.today.seconds,35);
+  assert.equal(s.settings.dailyNew,1);
+  assert.equal(s.today.doneNew,1);
+  assert.equal(s.today.totalNew,3);
+  assert.equal(s.today.totalReview,1);
+  assert.equal(pickNextItem(s.today,base).wordId,overdue.id);
+  answerCard(s,pickNextItem(s.today,base).qid,'know',base);
+  const ids = s.today.queue.filter(it => !it.done).map(it => it.wordId);
+  const originalDeck = s.settings.activeDeckId;
+  s.settings.activeDeckId = createDeck(s, 'empty').id;
+  rebuildQueue(s,base);
+  s = normalizeState(structuredClone(s));
+  s.settings.activeDeckId = originalDeck;
+  rebuildQueue(s,base);
+  assert.deepEqual(s.today.queue.map(it => it.wordId),ids);
+  assert.equal(s.today.doneReview,1);
+  assert.equal(s.today.totalNew,3);
+  rebuildQueue(s,base+DAY_MS);
+  assert.equal(s.today.totalNew,1);
+  assert.equal(s.today.doneNew,0);
+});
+
+test('首次答题按词按天去重，撤销、补学、复测和提前复习口径一致', () => {
+  const s=makeState({words:2});
+  const answer = (action, now=base) => answerCard(s,pickNextItem(s.today,now).qid,action,now);
+  answer('unknown');
+  answer('easy');
+  assert.deepEqual(recallStats(s,base).today,{attempts:2,hits:1});
+  undoAnswer(s,base);
+  assert.deepEqual(recallStats(s,base).today,{attempts:1,hits:0});
+  answer('know');
+  answer('unknown');
+  answer('know');
+  answer('know',base+MIN_RETRY_MS);
+  advanceReviews(s,base+MIN_RETRY_MS);
+  answer('know',base+MIN_RETRY_MS);
+  assert.deepEqual(recallStats(s,base).total,{attempts:2,hits:1});
+  assert.deepEqual(recallStats(s,base+DAY_MS).today,{attempts:0,hits:0});
+  restartToday(s,base);
+  assert.equal(recallStats(s,base).total.attempts,0);
+});
+
+test('高频遗忘只累计不同日的到期首错，支持撤销、读档与清空词库进度', () => {
+  let s = makeState({words:1});
+  const answer = (action, now) => answerCard(s,pickNextItem(s.today,now).qid,action,now);
+  answer('unknown',base);
+  answer('know',base);
+  for(let i=1;i<=2;i++) {
+    const now=base+i*DAY_MS;
+    rebuildQueue(s,now);
+    answer('unknown',now);
+    assert.equal(recallStats(s,now).frequent.length,i-1);
+    assert.ok(undoAnswer(s,now));
+    assert.equal(recallStats(s,now).frequent.length,0);
+    answer('unknown',now);
+    answer('unknown',now);
+    answer('know',now);
+    s=normalizeState(structuredClone(s));
+  }
+  const now=base+2*DAY_MS;
+  assert.equal(recallStats(s,now).frequent[0].days,2);
+  assert.deepEqual(recallStats(s,now).total,{attempts:3,hits:0});
+  const deck=s.settings.activeDeckId;
+  s.settings.activeDeckId=createDeck(s,'B').id;
+  assert.equal(recallStats(s,now).total.attempts,0);
+  s.settings.activeDeckId=deck;
+  restartDeckProgress(s,deck,now);
+  assert.equal(recallStats(s,now).frequent.length,0);
+});
+
+test('自由练习不动进度，答错可重练，不打断已有的延迟复测', () => {
+  const s=makeState({words:2});
+  const answer = (action, now=base) => answerCard(s,pickNextItem(s.today,now).qid,action,now);
+  answer('unknown');
+  answer('know');
+  answer('know');
+  const before=structuredClone(s.progress);
+  assert.equal(nextStudyGroup(s,base).length,1);
+  assert.ok(continueStudy(s,base));
+  answer('unknown');
+  answer('know');
+  assert.deepEqual(s.progress,before);
+  assert.equal(s.stats.totalAnswered,3);
+  assert.equal(pickNextItem(s.today,base+MIN_RETRY_MS).verify,true);
 });

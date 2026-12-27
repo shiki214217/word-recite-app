@@ -59,6 +59,7 @@ export function makeItem(today, fields) {
     qid: today.seq++,
     wordId: fields.wordId,
     type: fields.type,
+    added: !!fields.added,
     retry: !!fields.retry,
     verify: !!fields.verify,
     early: !!fields.early,
@@ -136,11 +137,15 @@ export function rebuildQueue(state, now, earlyIds = null) {
   undoLog.delete(today);
   // 每日额度共享，重学任务按词库隔离。切入空词库也要先暂存。
   const valid = new Set(state.words.map(w => w.id));
-  const retries = [...(today.parked || []), ...today.queue].filter(
-    it => it && it.retry && !it.done && valid.has(it.wordId),
+  const saved = [...today.parked, ...today.queue].filter(
+    it => it && (it.retry || it.added) && !it.done && valid.has(it.wordId),
   );
-  today.parked = retries.filter(it => !deckWordIds.has(it.wordId));
-  const pendingRetries = retries.filter(it => deckWordIds.has(it.wordId));
+  today.parked = saved.filter(it => !deckWordIds.has(it.wordId));
+  const pending = saved.filter(it => deckWordIds.has(it.wordId));
+  const pendingRetries = pending.filter(it => it.retry);
+  const added = pending.filter(it => it.added && !it.retry);
+  const addedReviews = added.filter(it => it.counted && it.type === 'review').length;
+  const addedNew = added.filter(it => it.counted && it.type === 'new').length;
 
   if (!deckWords.length) {
     today.queue = [];
@@ -149,12 +154,12 @@ export function rebuildQueue(state, now, earlyIds = null) {
     return today;
   }
 
-  const retryWordIds = new Set(pendingRetries.map((it) => it.wordId));
+  const reserved = new Set(pending.map((it) => it.wordId));
 
   // 到期复习：今天之前/现在到期的、已学未毕业的、今天还没学过的词
   const reviewCandidates = deckWords
     .filter((w) => {
-      if (studied.has(w.id) || retryWordIds.has(w.id)) return false;
+      if (studied.has(w.id) || reserved.has(w.id)) return false;
       const p = state.progress[w.id];
       if (!p || !p.answered || p.graduated) return false;
       return p.due != null && (p.due <= now || Boolean(earlyIds && earlyIds.has(w.id)));
@@ -163,7 +168,7 @@ export function rebuildQueue(state, now, earlyIds = null) {
   const reviewLimit =
     remainReview === LIMIT_UNLIMITED
       ? reviewCandidates.length
-      : Math.min(reviewCandidates.length, remainReview);
+      : Math.min(reviewCandidates.length, Math.max(0, remainReview - addedReviews));
   let reviewSelected;
   if (reviewLimit <= 0) {
     reviewSelected = [];
@@ -224,7 +229,7 @@ export function rebuildQueue(state, now, earlyIds = null) {
 
   // 新词：从未作答过的词，按当天固定的随机序抽取
   const newCandidates = deckWords.filter((w) => {
-    if (studied.has(w.id) || retryWordIds.has(w.id)) return false;
+    if (studied.has(w.id) || reserved.has(w.id)) return false;
     const p = state.progress[w.id];
     return !p || !p.answered;
   });
@@ -233,7 +238,7 @@ export function rebuildQueue(state, now, earlyIds = null) {
     `${today.date}|${state.settings.activeDeckId || ''}|new`,
   );
   const newItems = newOrdered
-    .slice(0, remainNew === LIMIT_UNLIMITED ? newOrdered.length : remainNew)
+    .slice(0, remainNew === LIMIT_UNLIMITED ? newOrdered.length : Math.max(0, remainNew - addedNew))
     .map((w) => makeItem(today, { wordId: w.id, type: 'new', counted: true, dueAt: null }));
 
   // 把本次要学的单词按“每组 N 个”分组：复习在前、新词在后，组号从 0 递增
@@ -248,6 +253,7 @@ export function rebuildQueue(state, now, earlyIds = null) {
     it.group = groupIdx;
     inGroup += 1;
   };
+  added.forEach(assignGroup);
   reviewItems.forEach(assignGroup);
   newItems.forEach(assignGroup);
   const lastGroup = Math.max(0, groupIdx);
@@ -259,9 +265,9 @@ export function rebuildQueue(state, now, earlyIds = null) {
 
   // 先复习、后新词；不认识的重试项仍放在队列末尾，
   // 选卡时按“组号优先、组内队列顺序”取出，所以重试会在本组最后出现，直到学会。
-  today.queue = [...reviewItems, ...newItems, ...pendingRetries];
-  today.totalReview = today.doneReview + reviewItems.length;
-  today.totalNew = today.doneNew + newItems.length;
+  today.queue = [...added, ...reviewItems, ...newItems, ...pendingRetries];
+  today.totalReview = today.doneReview + addedReviews + reviewItems.length;
+  today.totalNew = today.doneNew + addedNew + newItems.length;
   today.summaryGroup = null;
   return today;
 }
@@ -319,7 +325,7 @@ export function advanceStudyDay(state, now) {
 }
 
 function markStudy(state) {
-  // 连续学习天数按设备系统时间计算，不受“下一天”日期偏移的影响
+  // 连续学习天数按设备自然日计算。
   advanceStudyDay(state, Date.now());
 }
 
@@ -399,10 +405,13 @@ export function answerCard(state, qid, action, now) {
       today.totalReview = Math.max(today.totalReview, today.doneReview);
     }
   }
-  if (!today.studied.includes(item.wordId)) today.studied.push(item.wordId);
+  if (item.counted && !today.studied.includes(item.wordId)) today.studied.push(item.wordId);
 
   // 再来一轮属于纯练习：不改变记忆进度，也不增加统计（重试卡仍需正常更新进度）
   if (!item.counted && !item.retry) {
+    if (item.added && action === 'unknown') {
+      today.queue.push(makeItem(today, item));
+    }
     return { ok: true, item, word, progress: state.progress[item.wordId] || null, retryAt: null };
   }
   // 提前复习（还没到原定日期）答“我认识”：只计入今日复习，不推进间隔、不改原定到期日
@@ -425,6 +434,17 @@ export function answerCard(state, qid, action, now) {
       progress = { ...prev, answered: prev.answered + 1, lastReviewAt: now, due: now + MIN_RETRY_MS };
     } else {
       progress = applyAnswer(prev, item.retry && action === 'easy' ? 'know' : action, now);
+    }
+    // 每词每天只记录第一次正式作答。只对到期复习累计遗忘天数。
+    if (item.counted && !item.retry && !item.early && prev?.recall?.date !== today.date) {
+      const last = prev?.recall;
+      const correct = action !== 'unknown';
+      progress.recall = {
+        date: today.date, correct,
+        attempts: (last?.attempts || 0) + 1,
+        hits: (last?.hits || 0) + Number(correct),
+        forgotten: (last?.forgotten || 0) + Number(!correct && item.type === 'review'),
+      };
     }
     state.progress[item.wordId] = progress;
     state.stats.totalAnswered = (state.stats.totalAnswered || 0) + 1;
@@ -631,4 +651,69 @@ export function forecast7(state, now) {
     });
   }
   return result;
+}
+
+// 当天额外一组。先清到期积压，再补新词。没有可排任务时做纯练习。
+export function nextStudyGroup(state, now) {
+  const today = state.today;
+  const excluded = new Set(today.studied);
+  const waiting = new Set(pendingItems(today).map(it => it.wordId));
+  const reviews = [], fresh = [], practice = [];
+  for (const word of activeDeckWords(state)) {
+    if (waiting.has(word.id)) continue;
+    const p = state.progress[word.id];
+    if (p?.answered) practice.push(word.id);
+    if (excluded.has(word.id)) continue;
+    if (!p?.answered) fresh.push(word.id);
+    else if (!p.graduated && p.due != null && p.due <= now) reviews.push(word.id);
+  }
+  const size = groupSizeOf(state);
+  const seed = today.date + '|' + state.settings.activeDeckId + '|' + today.seq;
+  reviews.sort((a,b) => state.progress[a].due - state.progress[b].due);
+  const result = reviews.slice(0, size).map(wordId => ({ wordId, type: 'review', counted: true }));
+  if (result.length < size) {
+    for (const wordId of shuffleWithSeed(fresh, seed).slice(0, size - result.length)) {
+      result.push({ wordId, type: 'new', counted: true });
+    }
+  }
+  if (result.length) return result;
+  return shuffleWithSeed(practice, seed).slice(0, size)
+    .map(wordId => ({ wordId, type: 'review', counted: false }));
+}
+
+export function continueStudy(state, now) {
+  if (state.today?.date !== dayStr(now)) {
+    rebuildQueue(state, now);
+    return false;
+  }
+  const today = state.today;
+  if (pickNextItem(today, now) || today.summaryGroup != null) return false;
+  const group = nextStudyGroup(state, now);
+  if (!group.length) return false;
+  undoLog.delete(today);
+  const waiting = pendingItems(today);
+  today.queue = group.map(item => makeItem(today, { ...item, added: true })).concat(waiting);
+  today.totalReview = today.doneReview + group.filter(it => it.counted && it.type === 'review').length;
+  today.totalNew = today.doneNew + group.filter(it => it.type === 'new').length;
+  return true;
+}
+
+export function recallStats(state, now) {
+  const date = dayStr(now);
+  const today = { hits: 0, attempts: 0 };
+  const total = { hits: 0, attempts: 0 };
+  const frequent = [];
+  for (const word of activeDeckWords(state)) {
+    const recall = state.progress[word.id]?.recall;
+    if (!recall) continue;
+    total.hits += recall.hits;
+    total.attempts += recall.attempts;
+    if (recall.date === date) {
+      today.attempts++;
+      today.hits += Number(recall.correct);
+    }
+    if (recall.forgotten >= 2) frequent.push({ word, days: recall.forgotten });
+  }
+  frequent.sort((a, b) => b.days - a.days || a.word.word.localeCompare(b.word.word));
+  return { today, total, frequent };
 }

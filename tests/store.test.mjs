@@ -258,12 +258,26 @@ test('normalizeState：旧存档按 ease 回填“太简单”标记，显式标
   assert.equal(state.progress.w3.easy, false);
 });
 
-test('normalizeState：shiftDays（下一天）设置校验与夹取', () => {
-  assert.equal(createDefaultState().settings.shiftDays, 0);
-  assert.equal(normalizeState({ settings: { shiftDays: 3 } }).settings.shiftDays, 3);
-  assert.equal(normalizeState({ settings: { shiftDays: -2 } }).settings.shiftDays, 0);
-  assert.equal(normalizeState({ settings: { shiftDays: 'abc' } }).settings.shiftDays, 0);
-  assert.equal(normalizeState({ settings: { shiftDays: 99999 } }).settings.shiftDays, 3650);
+test('旧版模拟日期迁移只执行一次，并保留剩余等待及重开快照', () => {
+  const state = createDefaultState();
+  const deck = createDeck(state, 'A');
+  const { word } = addWord(state, deck.id, { word: 'test' });
+  state.settings.shiftDays = 3;
+  const now = new Date(2026, 11, 26, 10).getTime();
+  const offset = 3 * 86400000;
+  state.progress[word.id] = { answered: 1, due: now + 600000, lastReviewAt: now };
+  state.today = { date:'2026-12-26', doneNew:1, studied:[word.id],
+    queue:[{wordId:word.id, retry:true, verify:true, dueAt:now + 600000}],
+    progressBefore:{[word.id]:{due:now}},
+  };
+  const migrated = normalizeState(state);
+  assert.equal(migrated.settings.shiftDays, undefined);
+  assert.equal(migrated.today.date, '2026-12-23');
+  assert.equal(migrated.today.doneNew, 1);
+  assert.equal(migrated.progress[word.id].due, now + 600000 - offset);
+  assert.equal(migrated.today.queue[0].dueAt, now + 600000 - offset);
+  assert.equal(migrated.today.progressBefore[word.id].due, now - offset);
+  assert.equal(normalizeState(migrated).progress[word.id].due, now + 600000 - offset);
 });
 
 test('normalizeState：主题设置缺省为浅色，非法值回退浅色，合法值保留', () => {

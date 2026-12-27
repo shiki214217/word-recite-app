@@ -3270,3 +3270,24 @@ body {
   line-height: 1.6;
   overflow-wrap: anywhere;
 }
+
+.recall-card { margin-bottom: 12px; }
+.recall-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 22px; }
+.recall-metric { display: grid; gap: 5px; font-size: 13px; color: var(--ink-2); }
+.recall-metric b { font-size: 26px; line-height: 1.1; color: var(--green-deep); }
+.recall-metric small { font-size: 12px; }
+.recall-track { height: 6px; border-radius: 6px; background: var(--green-soft); overflow: hidden; }
+.recall-track div { height: 100%; background: var(--green); border-radius: inherit; }
+.recall-card .tiny { margin: 10px 0 0; line-height: 1.6; }
+.forgotten-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto 42px;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--line);
+  overflow-wrap: anywhere;
+}
+.forgotten-row span { display: block; margin-top: 3px; color: var(--ink-2); font-size: 13px; }
+.forgotten-row strong { font-size: 13px; color: var(--orange-dark); }
+.state-actions [data-action="continue-study"] + .tiny { margin: 0 0 4px; line-height: 1.4; }

@@ -1,6 +1,6 @@
 // 各页面 HTML 渲染（纯函数，输入 state/ui/ctx，输出字符串）
 import { DAY_MS, startOfDay, wordStatus } from './srs.js';
-import { canUndo, activeDeckWords, deckStatusCounts, forecast7, nextRetryAt, pendingItems } from './queue.js';
+import { nextStudyGroup, recallStats, canUndo, activeDeckWords, deckStatusCounts, forecast7, nextRetryAt, pendingItems } from './queue.js';
 import { escapeHtml, icon, STATUS_LABEL, fmtCountdown } from './dom.js';
 import { activeDeck, exampleZh } from './store.js';
 import { FIELDS, FIELD_LABELS } from './importer.js';
@@ -47,7 +47,7 @@ function learnCard(state, item, now, flipped) {
   const word = state.words.find((w) => w.id === item.wordId);
   if (!word) return '';
   const p = state.progress[word.id];
-  const tag = item.verify ? '延迟复测' : item.retry ? '组内重学' : item.type === 'new' ? '新词' : relativeTag(p, now);
+  const tag = item.added && !item.counted ? '自由练习' : item.verify ? '延迟复测' : item.retry ? '组内重学' : item.type === 'new' ? '新词' : relativeTag(p, now);
   const meaning = word.meaning || '（暂无释义，可在词库中补全）';
   return `
   <div class="card-stage">
@@ -56,7 +56,7 @@ function learnCard(state, item, now, flipped) {
         <div class="card-face card-front">
           <div class="card-top">
             <span class="due-tag">${escapeHtml(tag)}</span>
-            ${item.retry ? '' : `<button class="easy-btn" data-action="easy" data-qid="${item.qid}">标记为太简单</button>`}
+            ${item.retry || !item.counted ? '' : `<button class="easy-btn" data-action="easy" data-qid="${item.qid}">标记为太简单</button>`}
           </div>
           <div class="front-main">
             <div class="word-main">${escapeHtml(word.word)}</div>
@@ -73,7 +73,7 @@ function learnCard(state, item, now, flipped) {
         <div class="card-face card-back">
           <div class="card-top">
             <span class="due-tag">${escapeHtml(tag)}</span>
-            ${item.retry ? '' : `<button class="easy-btn" data-action="easy" data-qid="${item.qid}">标记为太简单</button>`}
+            ${item.retry || !item.counted ? '' : `<button class="easy-btn" data-action="easy" data-qid="${item.qid}">标记为太简单</button>`}
           </div>
           <div class="back-main">
             <div class="word-small-row">
@@ -250,7 +250,7 @@ export function renderLearn(state, ui, ctx) {
     if (holdWord) {
       return `<div class="learn-page">${learnStatsBar(state)}${holdCard(state, holdWord)}
         <button class="btn-primary full next-card-btn" data-action="next-card">下一个</button>
-        <p class="reveal-tip">本组末尾再学，答对后约 10 分钟复测，跨日则明天复习</p>
+        <p class="reveal-tip">${ui.hold.practice ? '本组末尾再练一次，自由练习不计入统计' : '本组末尾再学，答对后约 10 分钟复测，跨日则明天复习'}</p>
         ${swipeHint(ui)}
       </div>`;
     }
@@ -284,6 +284,7 @@ export function renderLearn(state, ui, ctx) {
         <h2>稍等片刻再来</h2>
         <p>还有 <b>${pending.length}</b> 个词待复测，下一次将在<br><b id="wait-countdown" class="countdown">${fmtCountdown((nextAt || now) - now)}</b> 后重新出现</p>
         <div class="state-actions col">
+          ${continueControls(state, now)}
           <button class="btn-soft" data-action="drop-retries">跳过本次复测，明天复习</button>
           <button class="btn-ghost" data-action="nav" data-screen="decks">去词库管理</button>
         </div>
@@ -312,10 +313,9 @@ export function renderLearn(state, ui, ctx) {
           <div><span>学习时间</span><b>${Math.floor((t.seconds || 0) / 60)}<small> min</small></b></div>
         </div>
         <div class="state-actions col">
-          <button class="btn-primary" data-action="next-day">下一天</button>
+          ${continueControls(state, now)}
           <button class="btn-soft" data-action="nav" data-screen="decks">去词库管理</button>
         </div>
-        <p class="tiny">把日期调到第二天：今日计数清零，到期复习和下一批新词会重新排入</p>
       </div>`;
     } else {
       body = `
@@ -324,7 +324,8 @@ export function renderLearn(state, ui, ctx) {
         <h2>今天没有需要学习的单词</h2>
         <p>可能今日新词 / 复习数量设为 0，或者当前词库没有到期需要复习的单词。</p>
         <div class="state-actions col">
-          <button class="btn-primary" data-action="open-plan">调整今日计划</button>
+          ${continueControls(state, now)}
+          <button class="btn-soft" data-action="open-plan">调整今日计划</button>
           <button class="btn-soft" data-action="nav" data-screen="decks">去词库管理</button>
         </div>
       </div>`;
@@ -640,6 +641,7 @@ export function renderStats(state, ui, ctx) {
       <div class="mini-card"><span>连续学习天数</span><b>${state.stats.streakDays || 0}<em> 天</em></b><small>保持每日学习</small></div>
       <div class="mini-card"><span>今日学习时间</span><b>${Math.floor((today.seconds || 0) / 60)}<em> 分钟</em></b><small>学习页停留计时</small></div>
     </div>
+    ${renderRecall(state, ctx.now, deck)}
     <div class="chart-card">
       <h3>未来 7 天待复习量 <small>${deck ? escapeHtml(deck.name) : ''}</small></h3>
       <div class="bars">${bars}</div>
@@ -896,4 +898,47 @@ export function renderModal(state, ui) {
     return '';
   }
   return `<div class="modal-backdrop" data-action="close-modal-backdrop"><div class="modal ${cls}" role="dialog" aria-modal="true">${inner}</div></div>`;
+}
+
+function continueControls(state, now) {
+  const group = nextStudyGroup(state, now);
+  if (!group.length) return '';
+  const reviews = group.filter(it => it.type === 'review').length;
+  const fresh = group.length - reviews;
+  const plan = [
+    reviews ? `复习 ${reviews} 个` : '',
+    fresh ? `新词 ${fresh} 个` : '',
+  ].filter(Boolean).join(' · ');
+  const hint = group[0].counted ? `今日加学 · ${plan}` : `自由练习 ${group.length} 个词，复习日期和统计不变`;
+  return `<button class="btn-primary" data-action="continue-study">继续学习</button>
+    <div class="tiny">${hint}</div>`;
+}
+
+function renderRecall(state, now, deck) {
+  const { today, total, frequent } = recallStats(state, now);
+  const metric = (label, result) => {
+    const percent = result.attempts ? Math.round(100 * result.hits / result.attempts) : 0;
+    return `<div class="recall-metric">
+      <span>${label}</span>
+      <b>${result.attempts ? percent + '%' : '—'}</b>
+      <div class="recall-track"><div style="width:${percent}%"></div></div>
+      <small>${result.attempts ? `答对 ${result.hits} / ${result.attempts} 次` : '暂无首次作答'}</small>
+    </div>`;
+  };
+  const rows = frequent.slice(0, 10).map(({word, days}) => `
+    <div class="forgotten-row">
+      <div><b>${escapeHtml(word.word)}</b><span>${escapeHtml(word.meaning || '暂无释义')}</span></div>
+      <strong>${days} 天</strong>
+      <button class="summary-speak" data-action="speak" data-text="${escapeHtml(word.word)}" aria-label="朗读 ${escapeHtml(word.word)}">${icon('speaker')}</button>
+    </div>`).join('');
+  return `<section class="chart-card recall-card">
+      <h3>首次回忆正确率 <small>${escapeHtml(deck?.name || '')}</small></h3>
+      <div class="recall-grid">${metric('今日', today)}${metric('累计', total)}</div>
+      <p class="tiny">每天每词只计首次新学或到期复习。「认识」和「太简单」算答对。</p>
+    </section>
+    <section class="chart-card recall-card">
+      <h3>高频遗忘单词 <small>${frequent.length > 10 ? '前 10 个' : '当前词库'}</small></h3>
+      ${rows || '<p class="tiny">还没有在两个不同日期忘记的复习词。</p>'}
+      <p class="tiny">按到期复习首次答错的天数排序，至少 2 天上榜。两项统计从升级后开始记录。</p>
+    </section>`;
 }

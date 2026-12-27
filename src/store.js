@@ -1,5 +1,5 @@
 // 本地状态、词库/单词增删改、备份导出与恢复
-import { EASE_DEFAULT, MIN_RETRY_MS, dayStr, newProgress, startOfDay } from './srs.js';
+import { DAY_MS, EASE_DEFAULT, MIN_RETRY_MS, dayStr, newProgress, startOfDay } from './srs.js';
 import translations from './example-zh.json' with { type: 'json' };
 import { freshToday, makeItem } from './queue.js';
 
@@ -33,7 +33,6 @@ export function defaultSettings() {
     activeDeckId: null,
     reminderTime: '20:00',
     reminderOn: true,
-    shiftDays: 0,
     theme: 'light',
     onboarded: false,
     synonymsVersion: 2,
@@ -279,11 +278,19 @@ export function isDeckShareObject(obj) {
   return !!(obj && typeof obj === 'object' && obj.format === DECK_SHARE_FORMAT && Array.isArray(obj.words));
 }
 
+function normalizeRecall(r) {
+  if (!r || typeof r.date !== 'string' || typeof r.correct !== 'boolean' ||
+      ![r.hits, r.attempts, r.forgotten].every(n => Number.isSafeInteger(n) && n >= 0) ||
+      r.attempts < 1 || r.hits + r.forgotten > r.attempts) return {};
+  return { recall: { date: r.date, correct: r.correct, hits: r.hits, attempts: r.attempts, forgotten: r.forgotten } };
+}
+
 export function normalizeProgress(p) {
   const base = newProgress();
   if (!p || typeof p !== 'object') return base;
   const ease = Number.isFinite(p.ease) ? Math.min(2.9, Math.max(1.3, p.ease)) : EASE_DEFAULT;
   return {
+    ...normalizeRecall(p.recall),
     due: typeof p.due === 'number' ? p.due : null,
     interval: Number.isFinite(p.interval) ? Math.max(0, p.interval) : 0,
     ease,
@@ -374,10 +381,6 @@ export function normalizeState(raw) {
     activeDeckId: deckIds.has(s.activeDeckId) ? s.activeDeckId : state.decks[0]?.id || null,
     reminderTime: validTime(s.reminderTime) ? s.reminderTime : '20:00',
     reminderOn: s.reminderOn !== false,
-    shiftDays:
-      Number.isFinite(s.shiftDays) && s.shiftDays > 0
-        ? Math.min(3650, Math.floor(s.shiftDays))
-        : 0,
     theme: s.theme === 'dark' || s.theme === 'system' || s.theme === 'light' ? s.theme : 'light',
     onboarded: !!s.onboarded,
     synonymsVersion: 2,
@@ -423,6 +426,7 @@ export function normalizeState(raw) {
         qid: Number.isFinite(it.qid) ? it.qid : t.seq++,
         wordId: it.wordId,
         type: it.type === 'new' ? 'new' : 'review',
+        added: !!it.added,
         retry: !!it.retry,
         counted: it.counted !== false,
         done: !!it.done,
@@ -434,7 +438,7 @@ export function normalizeState(raw) {
         group: Number.isFinite(it.group) ? it.group : 0,
       }));
     t.queue = readItems(raw.today.queue);
-    t.parked = readItems(raw.today.parked).filter(it => it.retry && !it.done);
+    t.parked = readItems(raw.today.parked).filter(it => (it.retry || it.added) && !it.done);
     for (const item of [...t.queue, ...t.parked]) t.seq = Math.max(t.seq, item.qid + 1);
     // 旧版存档没有今日快照：按今日队列里的作答记录补一份快照，
     // 让升级后「重新开始今天的学习」仍能回到今天第一个词
@@ -466,6 +470,26 @@ export function normalizeState(raw) {
       };
     }
     state.today = t;
+  }
+  // 旧版按偏移后的钟表写入到期时间。恢复真实时间时保留原来的剩余等待时长。
+  if (Number.isFinite(s.shiftDays) && s.shiftDays >= 1) {
+    const offset = Math.min(3650, Math.floor(s.shiftDays)) * DAY_MS;
+    const moveBack = (record, key) => {
+      if (Number.isFinite(record?.[key])) record[key] -= offset;
+    };
+    const t = state.today;
+    for (const p of [...Object.values(progress), ...Object.values(t?.progressBefore || {})]) {
+      moveBack(p, 'due');
+      moveBack(p, 'lastReviewAt');
+    }
+    if (t) {
+      const oldDate = Date.parse(t.date + 'T12:00:00');
+      if (Number.isFinite(oldDate)) t.date = dayStr(oldDate - offset);
+      for (const item of [...t.queue, ...t.parked]) {
+        moveBack(item, 'dueAt');
+        moveBack(item, 'doneAt');
+      }
+    }
   }
   return state;
 }
